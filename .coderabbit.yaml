@@ -14,8 +14,8 @@ reviews:
     enabled: true
     drafts: false
     base_branches:
-      - "develop"
-      - "develop-4.14"
+      - "develop*"
+      - "release-*"
 
 chat:
   auto_reply: true
