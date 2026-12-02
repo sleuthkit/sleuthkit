@@ -2620,7 +2620,8 @@ ntfs_proc_attrlist(NTFS_INFO * ntfs,
      * Even a heavily fragmented file would never need more than a few MB.
      * A corrupt value above 100 MB would cause OOM or a very long run-list
      * walk (timeout). */
-    if (fs_attr_attrlist->size > (100ULL * 1024 * 1024)) {
+    if (fs_attr_attrlist->size < 0 ||
+        fs_attr_attrlist->size > (100LL * 1024 * 1024)) {
         tsk_error_reset();
         tsk_error_set_errno(TSK_ERR_FS_INODE_COR);
         tsk_error_set_errstr("ntfs_proc_attrlist: attribute list size %"
@@ -3176,7 +3177,18 @@ ntfs_load_attrdef(NTFS_INFO * ntfs)
         return 1;
     }
 
-// @@@ We need to do a sanity check on the size of fs_attr->size
+    /* Sanity-check the $AttrDef size before allocating.  A real $AttrDef
+     * holds fixed 160-byte entries and is only a few KB; a corrupt or
+     * hostile value here would cause a huge allocation and a very long
+     * walk over a sparse run list (timeout). */
+    if (fs_attr->size < 0 || fs_attr->size > (100LL * 1024 * 1024)) {
+        tsk_error_reset();
+        tsk_error_set_errno(TSK_ERR_FS_INODE_COR);
+        tsk_error_set_errstr("ntfs_load_attrdef: $AttrDef size %"
+            PRIdOFF " is unreasonably large", fs_attr->size);
+        tsk_fs_file_close(fs_file);
+        return 1;
+    }
 
     /* Get a copy of the attribute list stream using the above action */
     load_file.left = load_file.total = (size_t) fs_attr->size;
