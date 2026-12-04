@@ -4531,9 +4531,9 @@ hfs_parse_resource_fork(TSK_FS_FILE * fs_file)
     unsigned char hasNameList;
     char *nameListBegin = NULL;
     hfs_resource_type_list *typeList;
-    uint16_t numTypes;
+    uint32_t numTypes;
     hfs_resource_type_list_item *tlItem;
-    int mindx;                  // index for looping over resource types
+    uint32_t mindx;             // index for looping over resource types
 
     if (fs_file == NULL) {
         error_detected(TSK_ERR_FS_ARG,
@@ -4671,9 +4671,9 @@ hfs_parse_resource_fork(TSK_FS_FILE * fs_file)
     }
 
     for (mindx = 0; mindx < numTypes; ++mindx) {
-        uint16_t numRes;
+        uint32_t numRes;
         uint16_t refOff;
-        int pindx;              // index for looping over resources
+        uint32_t pindx;         // index for looping over resources
         uint16_t rID;
         uint32_t rOffset;
 
