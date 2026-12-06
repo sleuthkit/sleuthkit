@@ -207,6 +207,13 @@ parse_susp(TSK_FS_INFO * fs, char *buf, int count, FILE * hFile, int recursion_d
         // SUSP Sharing Protocol Entry -- we ignore
         else if ((head->sig[0] == 'S') && (head->sig[1] == 'P')) {
             iso9660_susp_sp *sp = (iso9660_susp_sp *) buf;
+
+            if ((uintptr_t)buf + sizeof(iso9660_susp_sp) - 1 > (uintptr_t)end) {
+                if (tsk_verbose)
+                    tsk_fprintf(stderr, "parse_susp: not enough room for SP structure\n");
+                break;
+            }
+
             if (hFile) {
                 fprintf(hFile, "SP Entry\n");
                 fprintf(hFile, "* SKip Len: %d\n", sp->skip);
@@ -223,6 +230,13 @@ parse_susp(TSK_FS_INFO * fs, char *buf, int count, FILE * hFile, int recursion_d
         // SUSP Extension Registration -- not used
         else if ((head->sig[0] == 'E') && (head->sig[1] == 'R')) {
             iso9660_susp_er *er = (iso9660_susp_er *) buf;
+
+            if ((uintptr_t)buf + offsetof(iso9660_susp_er, ext_id) - 1 > (uintptr_t)end) {
+                if (tsk_verbose)
+                    tsk_fprintf(stderr, "parse_susp: not enough room for ER structure\n");
+                break;
+            }
+
             if (hFile) {
                 char buf2[258];
                 fprintf(hFile, "ER Entry\n");
@@ -288,6 +302,13 @@ parse_susp(TSK_FS_INFO * fs, char *buf, int count, FILE * hFile, int recursion_d
         // RR - device information
         else if ((head->sig[0] == 'P') && (head->sig[1] == 'N')) {
             iso9660_rr_pn_entry *rr_pn = (iso9660_rr_pn_entry *) buf;
+
+            if ((uintptr_t)buf + sizeof(iso9660_rr_pn_entry) - 1 > (uintptr_t)end) {
+                if (tsk_verbose)
+                    tsk_fprintf(stderr, "parse_susp: not enough room for PN structure\n");
+                break;
+            }
+
             if (hFile) {
                 fprintf(hFile, "PN Entry\n");
                 fprintf(hFile, "* Device ID High: %" PRIu32 "\n",
