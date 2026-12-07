@@ -65,6 +65,7 @@
 #include "tsk_fs_i.h"
 #include "tsk_iso9660.h"
 #include <ctype.h>
+#include <stddef.h>
 
 
 /* free all memory used by inode linked list */
@@ -211,7 +212,8 @@ parse_susp(TSK_FS_INFO * fs, char *buf, int count, FILE * hFile, int recursion_d
             if ((uintptr_t)buf + sizeof(iso9660_susp_sp) - 1 > (uintptr_t)end) {
                 if (tsk_verbose)
                     tsk_fprintf(stderr, "parse_susp: not enough room for SP structure\n");
-                break;
+                buf += head->len;
+                continue;
             }
 
             if (hFile) {
@@ -234,7 +236,8 @@ parse_susp(TSK_FS_INFO * fs, char *buf, int count, FILE * hFile, int recursion_d
             if ((uintptr_t)buf + offsetof(iso9660_susp_er, ext_id) - 1 > (uintptr_t)end) {
                 if (tsk_verbose)
                     tsk_fprintf(stderr, "parse_susp: not enough room for ER structure\n");
-                break;
+                buf += head->len;
+                continue;
             }
 
             if (hFile) {
@@ -306,7 +309,8 @@ parse_susp(TSK_FS_INFO * fs, char *buf, int count, FILE * hFile, int recursion_d
             if ((uintptr_t)buf + sizeof(iso9660_rr_pn_entry) - 1 > (uintptr_t)end) {
                 if (tsk_verbose)
                     tsk_fprintf(stderr, "parse_susp: not enough room for PN structure\n");
-                break;
+                buf += head->len;
+                continue;
             }
 
             if (hFile) {
