@@ -102,6 +102,17 @@ namespace Rejistry {
         return getUTF16String(NAME_OFFSET, nameLength);
     }
 
+    bool NKRecord::hasReadableName() const {
+        uint32_t nameLength = getWord(NAME_LENGTH_OFFSET);
+        bool ascii = hasAsciiName();
+        uint32_t numOfChars = ascii ? nameLength : (nameLength / 2);
+        if (numOfChars > MAX_NAME_LENGTH) {
+            return false;
+        }
+        // getUTF16String returns "" for a zero length without reading anything.
+        return (!ascii && nameLength == 0) || _buf->hasData(_offset + NAME_OFFSET, nameLength);
+    }
+
     bool NKRecord::hasParentRecord() const {
         if (isRootKey()) {
             return false;
@@ -152,7 +163,9 @@ namespace Rejistry {
 
         auto c = std::make_unique< Cell >(_buf, offset);
 
-        return c->getSubkeyList();
+        SubkeyListRecord::SubkeyListRecordPtr list = c->getSubkeyList();
+        list->setOwnerSubkeyCount(getSubkeyCount());
+        return list;
     }
 
     ValueListRecord::ValueListRecordPtr NKRecord::getValueList() const {

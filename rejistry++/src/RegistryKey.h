@@ -67,9 +67,12 @@ namespace Rejistry {
         std::unique_ptr<RegistryKey> getParent() const;
 
         /**
-         * Get all subkeys for the current registry key.
+         * Get all subkeys for the current registry key. List entries that
+         * can't be used are skipped, so the result can be shorter than
+         * getSubkeyListSize().
          * @returns A collection of pointers to keys.
-         * @throws RegistryParseException on error.
+         * @throws RegistryParseException if the list can't be read or has no
+         * usable entry.
          */
         RegistryKeyPtrList getSubkeyList() const;
 
@@ -84,14 +87,19 @@ namespace Rejistry {
          * Get the subkey with the given name.
          * @param name ASCII name of the subkey of retrieve.
          * @returns Unique pointer to the subkey.
-         * @throws RegistryParseException if subkey cannot be found.
+         * @throws NoSuchElementException if the key has no subkey of that
+         * name.
+         * @throws RegistryParseException if the list can't be read, or an
+         * entry that can't be used may be the subkey.
          */
         RegistryKey::RegistryKeyUniqPtr getSubkey(const std::wstring& name) const;
 
         /**
-         * Get all values for the current key.
+         * Get all values for the current key. List entries that can't be used
+         * are skipped, so the result can be shorter than getValueListSize().
          * @returns A collection of pointers to values.
-         * @throws RegistryParseException on error.
+         * @throws RegistryParseException if the list can't be read or has no
+         * usable entry.
          */
         RegistryValue::RegistryValuePtrList getValueList() const;
 
@@ -106,7 +114,10 @@ namespace Rejistry {
          * Get the value for the given name.
          * @param name ASCII name of the value to retrieve.
          * @returns Pointer to the value.
-         * @throws RegistryParseException on error.
+         * @throws NoSuchElementException if the key has no value of that
+         * name.
+         * @throws RegistryParseException if the list can't be read, or an
+         * entry that can't be used may be the value.
          */
         RegistryValue::RegistryValueUniqPtr getValue(const std::wstring& name) const;
 

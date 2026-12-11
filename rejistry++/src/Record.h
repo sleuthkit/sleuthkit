@@ -58,6 +58,18 @@ namespace Rejistry {
         Record() {};
         Record(const Record &) {};
         Record& operator=(const Record &) = delete;
+
+        /**
+         * For a list record, which is the data of one cell: how many entries
+         * of entrySize bytes, the first one firstEntry bytes into the record,
+         * lie inside that cell and inside the buffer. Entries past the cell
+         * are not part of the list.
+         * @param count Set to the number of entries that fit, if the cell's
+         * size field is usable.
+         * @returns false if the cell's size field is not usable, so the
+         * number of entries is unknown.
+         */
+        bool entriesInCell(uint32_t firstEntry, uint32_t entrySize, uint32_t& count) const;
     };
 
 };

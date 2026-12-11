@@ -71,6 +71,14 @@ namespace Rejistry {
         std::wstring getName() const;
 
         /**
+         * Would getName() succeed? Makes the same checks without building
+         * the name.
+         * @throws RegistryParseException if the record's own fields can't be
+         * read.
+         */
+        bool hasReadableName() const;
+
+        /**
          * Get the type of the value stored by this VKRecord.
          * @returns The type of the value.
          * @throws RegistryParseException.

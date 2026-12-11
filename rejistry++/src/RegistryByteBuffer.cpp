@@ -147,7 +147,7 @@ namespace Rejistry {
     ByteBuffer::ByteArray RegistryByteBuffer::getData(const uint32_t offset, const uint32_t length) const {
         // Check bounds before allocating, so a corrupt length from the hive
         // can't force a huge allocation.
-        if (offset > _byteBuffer->limit() || length > _byteBuffer->limit() - offset) {
+        if (!hasData(offset, length)) {
             throw RegistryParseException("Requested data extends past the end of the buffer.");
         }
 
@@ -158,6 +158,22 @@ namespace Rejistry {
         _byteBuffer->get(data, 0, length);
         _byteBuffer->position(savedPosition);
         return data;
+    }
+
+    uint32_t RegistryByteBuffer::size() const {
+        return _byteBuffer->limit();
+    }
+
+    bool RegistryByteBuffer::hasData(const uint32_t offset, const uint32_t length) const {
+        return offset <= _byteBuffer->limit() && length <= _byteBuffer->limit() - offset;
+    }
+
+    bool RegistryByteBuffer::hasSignature(const uint32_t offset, const char signature[2]) const {
+        if (!hasData(offset, 2)) {
+            return false;
+        }
+        uint16_t word = getWord(offset);
+        return (word & 0xFF) == (uint8_t)signature[0] && (word >> 8) == (uint8_t)signature[1];
     }
 
     std::vector<std::wstring> RegistryByteBuffer::getStringList() const {

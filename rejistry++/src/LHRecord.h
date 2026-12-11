@@ -45,7 +45,16 @@ namespace Rejistry {
         LHRecord(RegistryByteBuffer * buf, uint32_t offset);
         
         virtual ~LHRecord() {}
-    
+
+    protected:
+        /**
+         * An lh entry keeps a hash of its key's name, so an entry whose hash
+         * differs from the hash of name is not that key. Only names made of
+         * ASCII characters are checked: Windows upper-cases other characters
+         * with its own table.
+         */
+        virtual bool entryMayBeNamed(uint16_t index, const std::wstring& name) const override;
+
     private:
         LHRecord() {};
         LHRecord(const LHRecord &);

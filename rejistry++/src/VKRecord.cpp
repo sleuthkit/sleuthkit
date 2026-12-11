@@ -123,6 +123,18 @@ namespace Rejistry {
         return getUTF16String(NAME_OFFSET_OFFSET, nameLength);
     }
 
+    bool VKRecord::hasReadableName() const {
+        if (!hasName()) {
+            return true;
+        }
+        uint32_t nameLength = getWord(NAME_LENGTH_OFFSET);
+        uint32_t numOfChars = hasAsciiName() ? nameLength : (nameLength / 2);
+        if (numOfChars > MAX_NAME_LENGTH) {
+            return false;
+        }
+        return _buf->hasData(_offset + NAME_OFFSET_OFFSET, nameLength);
+    }
+
     ValueData::VALUE_TYPES VKRecord::getValueType() const {
         return (ValueData::VALUE_TYPES)(getDWord(VALUE_TYPE_OFFSET) & 0x0000FFFF);
     }

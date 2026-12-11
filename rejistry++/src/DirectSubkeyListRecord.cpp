@@ -33,27 +33,86 @@
 
 namespace Rejistry {
     
+    // Unusable entries come from damaged lists, and from hives whose
+    // transaction logs were not applied: a list already written to the hive
+    // file can name a key cell that only the logs hold.
     NKRecord::NKRecordUniqPtrList DirectSubkeyListRecord::getSubkeys() const {
         NKRecord::NKRecordUniqPtrList subkeyList;
-        uint16_t listLength = getListLength();
+        bool canSkip = false;
+        bool pastCell = false;
+        int32_t firstUnusable = -1;
+        uint16_t length = getReadableLength(canSkip, pastCell);
 
-        for (uint16_t index = 0; index < listLength; ++index) {
-            subkeyList.push_back(getSubkeyAt(index));
+        for (uint16_t index = 0; index < length; ++index) {
+            if (!canSkip) {
+                subkeyList.push_back(getSubkeyAt(index));
+                continue;
+            }
+            if (entryIsNK(index)) {
+                try {
+                    subkeyList.push_back(getUsableSubkeyAt(index));
+                    continue;
+                }
+                catch (RegistryParseException&) {
+                }
+            }
+            if (firstUnusable < 0) {
+                firstUnusable = index;
+            }
         }
 
+        // A list none of whose entries can be used is unreadable, not empty.
+        if (subkeyList.empty()) {
+            if (firstUnusable >= 0) {
+                getUsableSubkeyAt((uint16_t)firstUnusable);
+                throw RegistryParseException("Subkey list entry cannot be used.");
+            }
+            if (pastCell) {
+                throw RegistryParseException("Subkey list claims more entries than its cell holds.");
+            }
+        }
         return subkeyList;
     }
 
     NKRecord::NKRecordUniqPtr DirectSubkeyListRecord::findSubkey(const std::wstring& name) const {
-        uint16_t listLength = getListLength();
+        bool canSkip = false;
+        bool pastCell = false;
+        int32_t mayBeIt = -1;       // the first unusable entry that may be the key asked for
+        uint16_t length = getReadableLength(canSkip, pastCell);
 
-        for (uint16_t index = 0; index < listLength; ++index) {
-            NKRecord::NKRecordUniqPtr nk = getSubkeyAt(index);
-            if (nameMatches(*nk, name)) {
-                return nk;
+        for (uint16_t index = 0; index < length; ++index) {
+            if (!canSkip) {
+                NKRecord::NKRecordUniqPtr nk = getSubkeyAt(index);
+                if (nameMatches(*nk, name)) {
+                    return nk;
+                }
+                continue;
+            }
+            if (entryIsNK(index)) {
+                try {
+                    NKRecord::NKRecordUniqPtr nk = getSubkeyAt(index);
+                    if (nameMatches(*nk, name)) {
+                        return nk;
+                    }
+                    continue;
+                }
+                catch (RegistryParseException&) {
+                }
+            }
+            if (mayBeIt < 0 && entryMayBeNamed(index, name)) {
+                mayBeIt = index;
             }
         }
 
+        // No match. If an unusable entry may be the key, or the list claims
+        // entries past its cell, the key is not known to be missing.
+        if (mayBeIt >= 0) {
+            getUsableSubkeyAt((uint16_t)mayBeIt);
+            throw RegistryParseException("Subkey list entry cannot be used.");
+        }
+        if (pastCell) {
+            throw RegistryParseException("Subkey list claims more entries than its cell holds.");
+        }
         return nullptr;
     }
 
@@ -63,6 +122,45 @@ namespace Rejistry {
         uint32_t parentOffset = REGFHeader::FIRST_HBIN_OFFSET + offset;
         auto c = std::make_unique< Cell >(_buf, parentOffset);
         return c->getNKRecord();
+    }
+
+    NKRecord::NKRecordUniqPtr DirectSubkeyListRecord::getUsableSubkeyAt(uint16_t index) const {
+        NKRecord::NKRecordUniqPtr nk = getSubkeyAt(index);
+        if (!nk->hasReadableName()) {
+            nk->getName();      // throws the reason the name can't be read
+        }
+        return nk;
+    }
+
+    bool DirectSubkeyListRecord::entryIsNK(uint16_t index) const {
+        uint32_t relativeOffset = LIST_START_OFFSET + (index * _itemSize);
+        if (!_buf->hasData(_offset + relativeOffset, 4)) {
+            return false;
+        }
+        uint32_t cellOffset = REGFHeader::FIRST_HBIN_OFFSET + getDWord(relativeOffset);
+        return _buf->hasSignature(cellOffset + 0x4, "nk");
+    }
+
+    // A list whose length doesn't fit in its cell is damaged, and the cell's
+    // unused room can hold leftover entries; the owning key's subkey count,
+    // when known, is then the better bound.
+    uint16_t DirectSubkeyListRecord::getReadableLength(bool& canSkip, bool& pastCell) const {
+        uint16_t listLength = getListLength();
+        uint32_t inCell = 0;
+        canSkip = entriesInCell(LIST_START_OFFSET, _itemSize, inCell);
+        pastCell = canSkip && listLength > inCell;
+        if (!pastCell) {
+            return listLength;
+        }
+        return (uint16_t)(_ownerCount < inCell ? _ownerCount : inCell);
+    }
+
+    bool DirectSubkeyListRecord::entryMayBeNamed(uint16_t, const std::wstring&) const {
+        return true;
+    }
+
+    uint32_t DirectSubkeyListRecord::getEntryHint(uint16_t index) const {
+        return getDWord(LIST_START_OFFSET + (index * _itemSize) + 0x4);
     }
 
 };

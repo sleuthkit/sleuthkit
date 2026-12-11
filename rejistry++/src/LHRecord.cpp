@@ -38,4 +38,25 @@ namespace Rejistry {
             throw RegistryParseException("LHRecord magic value not found.");
         }
     }
+
+    // Windows' hash: for each UTF-16 unit of the upper-cased name,
+    // hash = hash * 37 + unit, modulo 2^32.
+    bool LHRecord::entryMayBeNamed(uint16_t index, const std::wstring& name) const {
+        uint32_t hash = 0;
+        for (wchar_t ch : name) {
+            if (ch > 0x7F) {
+                return true;
+            }
+            if (ch >= L'a' && ch <= L'z') {
+                ch = ch - L'a' + L'A';
+            }
+            hash = hash * 37 + static_cast<uint32_t>(ch);
+        }
+        try {
+            return getEntryHint(index) == hash;
+        }
+        catch (RegistryParseException&) {
+            return true;
+        }
+    }
 };
