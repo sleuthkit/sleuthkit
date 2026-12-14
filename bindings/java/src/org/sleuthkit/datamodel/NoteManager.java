@@ -457,12 +457,8 @@ public final class NoteManager {
 			update.setLong(2, noteId);
 			connection.executeUpdate(update);
 
-			Note changed = new Note(noteId, existing.getObjectId(), existing.getDataSourceObjectId().orElse(null),
-					existing.getType(), existing.getBody(), payload, existing.getAuthor(),
-					existing.getConfiguration().orElse(null), existing.getCreatedTime(),
-					existing.getModifiedTime().orElse(null), existing.getParentNoteId().orElse(null),
-					existing.getRootNoteId(), false, existing.getAnalysisResultId().orElse(null),
-					existing.getLastError().orElse(null), existing.getLastErrorTime().orElse(null));
+			Note changed = getNoteById(noteId, connection).orElseThrow(()
+					-> new TskCoreException(String.format("Note with id = %d is missing right after changing its payload", noteId)));
 			trans.registerUpdatedNote(changed);
 			return changed;
 		} catch (SQLException ex) {
