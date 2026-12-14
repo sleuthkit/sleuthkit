@@ -756,6 +756,87 @@ public class NoteTest {
 	}
 
 	/**
+	 * Changing only the payload is not writing the text again: the text, its
+	 * configuration, when it was written and a recorded error all stay, so a flag
+	 * kept beside an answer cannot hide when the answer was made or why the
+	 * attempt after it failed.
+	 */
+	@Test
+	public void revisePayloadLeavesTextTimeAndErrorTest() throws TskCoreException {
+		AbstractFile file = addFile("payloadOnly.txt");
+		Note note = addNote(caseDB, new NewNoteRequest(file.getId(), summaryType, "The summary", null, MODEL,
+				"prompt-1", null, null, null));
+		Note revised = reviseNote(caseDB, note.getNoteId(), "The summary", "{\"stale\":false}", "prompt-1", MODEL);
+		recordFailure(caseDB, file.getId(), summaryType, MODEL, "The model declined to answer.");
+		Note before = noteById(caseDB, note.getNoteId()).get();
+
+		Note changed = revisePayload(caseDB, note.getNoteId(), "{\"stale\":true}", MODEL);
+
+		assertEquals("{\"stale\":true}", changed.getPayload().orElse(null));
+		assertEquals("The summary", changed.getBody());
+		assertEquals("prompt-1", changed.getConfiguration().orElse(null));
+		assertEquals(revised.getModifiedTime(), changed.getModifiedTime());
+		assertEquals(before.getLastError(), changed.getLastError());
+		assertEquals(before.getLastErrorTime(), changed.getLastErrorTime());
+		assertEquals("The model declined to answer.", changed.getLastError().orElse(null));
+		assertNoteEquals(changed, noteById(caseDB, note.getNoteId()).get());
+
+		// A payload can be cleared too.
+		assertFalse(revisePayload(caseDB, note.getNoteId(), null, MODEL).getPayload().isPresent());
+
+		// A note never revised keeps no modified time.
+		Note fresh = addNote(caseDB, new NewNoteRequest(addFile("payloadOnlyFresh.txt").getId(), summaryType, "Fresh", MODEL));
+		assertFalse(revisePayload(caseDB, fresh.getNoteId(), "{}", MODEL).getModifiedTime().isPresent());
+	}
+
+	/** Only the author changes a payload, only a live note can be changed, and the arguments are required. */
+	@Test
+	public void revisePayloadRejectsBadCallsTest() throws TskCoreException {
+		AbstractFile file = addFile("payloadBad.txt");
+		Note note = addNote(caseDB, new NewNoteRequest(file.getId(), summaryType, "Text", MODEL));
+		NoteManager noteManager = caseDB.getNoteManager();
+
+		try {
+			revisePayload(caseDB, note.getNoteId(), "{}", ANALYST);
+			fail("Another author's note should not be changed");
+		} catch (TskCoreException expected) {
+			// expected
+		}
+		try {
+			revisePayload(caseDB, Long.MAX_VALUE, "{}", MODEL);
+			fail("A missing note should be rejected");
+		} catch (TskCoreException expected) {
+			// expected
+		}
+		deleteNote(caseDB, note.getNoteId(), NoteManager.DeleteMode.SOFT);
+		try {
+			revisePayload(caseDB, note.getNoteId(), "{}", MODEL);
+			fail("A retracted note should not be changed");
+		} catch (TskCoreException expected) {
+			// expected
+		}
+
+		SleuthkitCase.CaseDbTransaction trans = caseDB.beginTransaction();
+		try {
+			try {
+				noteManager.revisePayload(note.getNoteId(), "{}", null, trans);
+				fail("A missing author should be rejected");
+			} catch (TskCoreException expected) {
+				// expected
+			}
+			try {
+				noteManager.revisePayload(note.getNoteId(), "{}", MODEL, null);
+				fail("A missing transaction should be rejected");
+			} catch (TskCoreException expected) {
+				// expected
+			}
+		} finally {
+			trans.rollback();
+		}
+		assertFalse(noteById(caseDB, note.getNoteId()).get().getPayload().isPresent());
+	}
+
+	/**
 	 * When the first attempt fails there is no note to put the error on, so one is
 	 * created with no text. It is not an answer: the ordinary reads and the counts
 	 * leave it out, which is what keeps a consumer that treats "a note exists" as
@@ -942,6 +1023,22 @@ public class NoteTest {
 		Map<Long, List<Note>> byObject = skCase.getNoteManager().getCurrentNotes(
 				Collections.singletonList(objId), Collections.singletonList(type), null, includeFailureOnly);
 		return byObject.getOrDefault(objId, Collections.emptyList());
+	}
+
+	/** Change only a note's payload and commit it. */
+	private static Note revisePayload(SleuthkitCase skCase, long noteId, String payload, Author author)
+			throws TskCoreException {
+		SleuthkitCase.CaseDbTransaction trans = skCase.beginTransaction();
+		try {
+			Note note = skCase.getNoteManager().revisePayload(noteId, payload, author, trans);
+			trans.commit();
+			trans = null;
+			return note;
+		} finally {
+			if (trans != null) {
+				trans.rollback();
+			}
+		}
 	}
 
 	/** Record a failure on a note and commit it. */

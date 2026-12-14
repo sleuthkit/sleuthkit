@@ -541,7 +541,7 @@ One row for each note.  A deleted note keeps its row so that replies to it stay 
 - **author_id** - Who wrote the note (references tsk_authors)
 - **configuration** - Optional prompt or module configuration that produced the note (null for a note written by a person)
 - **created_time** - Time the note was written (stored in number of milliseconds since Jan 1, 1970 UTC)
-- **modified_time** - Time the note was last edited (same units, null unless it has been edited)
+- **modified_time** - Time the note's text or configuration was last edited (same units, null unless it has been edited; changing only the payload does not count)
 - **parent_note_id** - Note this one replies to (references tsk_notes, null on the first note of a thread)
 - **root_note_id** - First note of the thread (references tsk_notes, its own note_id on the first note)
 - **is_deleted** - Whether the note has been retracted

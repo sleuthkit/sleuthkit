@@ -409,6 +409,68 @@ public final class NoteManager {
 	}
 
 	/**
+	 * Replace only a note's payload, as part of the caller's transaction.
+	 *
+	 * For a flag or other bookkeeping kept beside an answer, which is not a new
+	 * answer: the body, configuration, modified_time and any recorded error are
+	 * left as they are, so the note still reports when its text was last
+	 * written and why the last attempt to write it failed. Use reviseNote()
+	 * when the text or configuration changes.
+	 *
+	 * You change your own note; as with reviseNote(), a retracted note cannot be
+	 * changed.
+	 *
+	 * @param noteId  Id of the note to change.
+	 * @param payload The new structured payload, may be null.
+	 * @param author  Who is changing it. Must be the note's author.
+	 * @param trans   Transaction to use.
+	 *
+	 * @return The note as changed.
+	 *
+	 * @throws TskCoreException
+	 */
+	public Note revisePayload(long noteId, String payload, Author author, CaseDbTransaction trans)
+			throws TskCoreException {
+		if (author == null) {
+			throw new TskCoreException("Illegal argument passed to revisePayload: author is required.");
+		}
+		if (trans == null) {
+			throw new TskCoreException("Illegal argument passed to revisePayload: transaction is required.");
+		}
+
+		CaseDbConnection connection = trans.getConnection();
+		Note existing = getNoteById(noteId, connection).orElseThrow(()
+				-> new TskCoreException(String.format("Cannot change the payload of note with id = %d, it does not exist", noteId)));
+
+		if (existing.isDeleted()) {
+			throw new TskCoreException(String.format("Cannot change the payload of note with id = %d, it has been deleted.", noteId));
+		}
+		if (!existing.getAuthor().equals(author)) {
+			throw new TskCoreException(String.format("Cannot change the payload of note with id = %d, it was written by a different author.", noteId));
+		}
+
+		try {
+			PreparedStatement update = connection.getPreparedStatement(
+					"UPDATE tsk_notes SET payload = ? WHERE note_id = ?", Statement.NO_GENERATED_KEYS);
+			update.clearParameters();
+			update.setString(1, payload);
+			update.setLong(2, noteId);
+			connection.executeUpdate(update);
+
+			Note changed = new Note(noteId, existing.getObjectId(), existing.getDataSourceObjectId().orElse(null),
+					existing.getType(), existing.getBody(), payload, existing.getAuthor(),
+					existing.getConfiguration().orElse(null), existing.getCreatedTime(),
+					existing.getModifiedTime().orElse(null), existing.getParentNoteId().orElse(null),
+					existing.getRootNoteId(), false, existing.getAnalysisResultId().orElse(null),
+					existing.getLastError().orElse(null), existing.getLastErrorTime().orElse(null));
+			trans.registerUpdatedNote(changed);
+			return changed;
+		} catch (SQLException ex) {
+			throw new TskCoreException(String.format("Error changing the payload of note with id = %d", noteId), ex);
+		}
+	}
+
+	/**
 	 * Record that an attempt to write a note's text failed, as part of the
 	 * caller's transaction.
 	 *
