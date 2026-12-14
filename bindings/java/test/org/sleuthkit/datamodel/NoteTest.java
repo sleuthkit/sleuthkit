@@ -659,7 +659,7 @@ public class NoteTest {
 					ResultSet rs = s.executeQuery("SELECT schema_ver, schema_minor_ver FROM tsk_db_info")) {
 				rs.next();
 				assertEquals(9, rs.getInt("schema_ver"));
-				assertEquals(7, rs.getInt("schema_minor_ver"));
+				assertEquals(8, rs.getInt("schema_minor_ver"));
 			} catch (SQLException ex) {
 				throw new TskCoreException("Error reading the schema version", ex);
 			}
@@ -701,6 +701,262 @@ public class NoteTest {
 			assertEquals(1, notesOn(upgradedCase, upgradedCase.getCaseObjectId(), upgradedCommentType).size());
 		} finally {
 			upgradedCase.close();
+		}
+	}
+
+	/**
+	 * A failure on a note that already has text records the error and leaves
+	 * the text, its configuration and its modified time alone, so the note holds
+	 * both its last good text and the error. Writing the text again clears it.
+	 */
+	@Test
+	public void recordFailureOnNoteWithTextTest() throws TskCoreException {
+		AbstractFile file = addFile("failureWithText.txt");
+		Note note = addNote(caseDB, new NewNoteRequest(file.getId(), summaryType, "The good summary", null, MODEL,
+				"prompt-1", null, null, null));
+		Note revised = reviseNote(caseDB, note.getNoteId(), "The good summary, revised", "{\"a\":1}", "prompt-2", MODEL);
+		assertFalse(revised.getLastError().isPresent());
+		assertFalse(revised.getLastErrorTime().isPresent());
+
+		long before = System.currentTimeMillis();
+		Note failed = recordFailure(caseDB, file.getId(), summaryType, MODEL, "The model declined to answer.");
+		long after = System.currentTimeMillis();
+
+		assertEquals(note.getNoteId(), failed.getNoteId());
+		assertEquals("The model declined to answer.", failed.getLastError().orElse(null));
+		assertTrue(failed.getLastErrorTime().get() >= before && failed.getLastErrorTime().get() <= after);
+		assertFalse(failed.isFailureOnly());
+		assertEquals("The good summary, revised", failed.getBody());
+		assertEquals("{\"a\":1}", failed.getPayload().orElse(null));
+		assertEquals("prompt-2", failed.getConfiguration().orElse(null));
+		assertEquals(revised.getModifiedTime(), failed.getModifiedTime());
+
+		// What was stored is what came back, and there is still one note.
+		List<Note> stored = notesOn(caseDB, file.getId(), summaryType);
+		assertEquals(1, stored.size());
+		assertNoteEquals(failed, stored.get(0));
+
+		// The note is an answer, with an error beside it, so the ordinary read returns it.
+		List<Note> current = currentNotes(caseDB, file.getId(), summaryType, false);
+		assertEquals(1, current.size());
+		assertEquals("The model declined to answer.", current.get(0).getLastError().orElse(null));
+
+		// A newer failure replaces the older one rather than adding a note.
+		Note failedAgain = recordFailure(caseDB, file.getId(), summaryType, MODEL, "The gateway could not be reached.");
+		assertEquals(note.getNoteId(), failedAgain.getNoteId());
+		assertEquals("The gateway could not be reached.", failedAgain.getLastError().orElse(null));
+		assertEquals(1, notesOn(caseDB, file.getId(), summaryType).size());
+
+		// Writing the text is what clears the error.
+		Note cleared = reviseNote(caseDB, note.getNoteId(), "A new summary", null, "prompt-3", MODEL);
+		assertFalse(cleared.getLastError().isPresent());
+		assertFalse(cleared.getLastErrorTime().isPresent());
+		assertFalse(noteById(caseDB, note.getNoteId()).get().getLastError().isPresent());
+		assertFalse(noteById(caseDB, note.getNoteId()).get().getLastErrorTime().isPresent());
+	}
+
+	/**
+	 * When the first attempt fails there is no note to put the error on, so one is
+	 * created with no text. It is not an answer: the ordinary reads and the counts
+	 * leave it out, which is what keeps a consumer that treats "a note exists" as
+	 * "this was answered" from believing it. A later success fills in that same note.
+	 */
+	@Test
+	public void recordFailureWithNoNoteTest() throws TskCoreException {
+		AbstractFile file = addFile("failureOnly.txt");
+
+		Note failed = recordFailure(caseDB, file.getId(), summaryType, MODEL, "The model declined to answer.");
+
+		assertTrue(failed.isFailureOnly());
+		assertEquals("", failed.getBody());
+		assertEquals("The model declined to answer.", failed.getLastError().orElse(null));
+		assertTrue(failed.getLastErrorTime().isPresent());
+		assertEquals(failed.getNoteId(), failed.getRootNoteId());
+		assertEquals(Long.valueOf(image.getId()), failed.getDataSourceObjectId().orElse(null));
+		assertNoteEquals(failed, notesOn(caseDB, file.getId(), summaryType).get(0));
+
+		// Not an answer: not in the ordinary read, not in the counts, there only when asked for.
+		assertTrue(currentNotes(caseDB, file.getId(), summaryType, false).isEmpty());
+		assertTrue(caseDB.getNoteManager().getCurrentNoteCounts(Collections.singletonList(file.getId()),
+				Collections.singletonList(summaryType), null).isEmpty());
+		List<Note> asked = currentNotes(caseDB, file.getId(), summaryType, true);
+		assertEquals(1, asked.size());
+		assertEquals(failed.getNoteId(), asked.get(0).getNoteId());
+
+		// Failing again updates that note, it does not add another.
+		Note failedAgain = recordFailure(caseDB, file.getId(), summaryType, MODEL, "The gateway could not be reached.");
+		assertEquals(failed.getNoteId(), failedAgain.getNoteId());
+		assertEquals(1, notesOn(caseDB, file.getId(), summaryType).size());
+		assertEquals("The gateway could not be reached.", failedAgain.getLastError().orElse(null));
+
+		// A success fills it in: same note, now an answer with no error.
+		Note answered = reviseNote(caseDB, failed.getNoteId(), "The summary at last", null, "prompt-1", MODEL);
+		assertEquals(failed.getNoteId(), answered.getNoteId());
+		assertFalse(answered.isFailureOnly());
+		assertFalse(answered.getLastError().isPresent());
+		assertEquals(1, notesOn(caseDB, file.getId(), summaryType).size());
+		assertEquals(1, currentNotes(caseDB, file.getId(), summaryType, false).size());
+		assertEquals(Integer.valueOf(1), caseDB.getNoteManager().getCurrentNoteCounts(
+				Collections.singletonList(file.getId()), Collections.singletonList(summaryType), null)
+				.get(file.getId()).get(summaryType));
+	}
+
+	/**
+	 * A failure is recorded on the author's own note: another author's note of the
+	 * same type on the same object is neither written to nor mistaken for it.
+	 */
+	@Test
+	public void recordFailureIsPerAuthorTest() throws TskCoreException {
+		AbstractFile file = addFile("failurePerAuthor.txt");
+		Note models = addNote(caseDB, new NewNoteRequest(file.getId(), summaryType, "From the model", MODEL));
+
+		Note failed = recordFailure(caseDB, file.getId(), summaryType, ANALYST, "The analyst's attempt failed.");
+
+		assertTrue(failed.getNoteId() != models.getNoteId());
+		assertTrue(failed.isFailureOnly());
+		assertFalse(noteById(caseDB, models.getNoteId()).get().getLastError().isPresent());
+		assertEquals(2, notesOn(caseDB, file.getId(), summaryType).size());
+	}
+
+	/**
+	 * A retracted note is not the author's live note, so a failure does not
+	 * resurrect it: it gets a note of its own.
+	 */
+	@Test
+	public void recordFailureIgnoresRetractedNoteTest() throws TskCoreException {
+		AbstractFile file = addFile("failureRetracted.txt");
+		Note retracted = addNote(caseDB, new NewNoteRequest(file.getId(), summaryType, "Retracted", MODEL));
+		deleteNote(caseDB, retracted.getNoteId(), NoteManager.DeleteMode.SOFT);
+
+		Note failed = recordFailure(caseDB, file.getId(), summaryType, MODEL, "It failed.");
+
+		assertTrue(failed.getNoteId() != retracted.getNoteId());
+		assertTrue(noteById(caseDB, retracted.getNoteId()).get().isDeleted());
+		assertFalse(noteById(caseDB, retracted.getNoteId()).get().getLastError().isPresent());
+	}
+
+	/** A failure needs a message, a type, an author and a transaction. */
+	@Test
+	public void recordFailureRejectsBadArgumentsTest() throws TskCoreException {
+		AbstractFile file = addFile("failureBadArgs.txt");
+		NoteManager noteManager = caseDB.getNoteManager();
+		SleuthkitCase.CaseDbTransaction trans = caseDB.beginTransaction();
+		try {
+			try {
+				noteManager.recordFailure(file.getId(), summaryType, MODEL, "", trans);
+				fail("An empty message should be rejected");
+			} catch (TskCoreException expected) {
+				// expected
+			}
+			try {
+				noteManager.recordFailure(file.getId(), summaryType, MODEL, null, trans);
+				fail("A missing message should be rejected");
+			} catch (TskCoreException expected) {
+				// expected
+			}
+			try {
+				noteManager.recordFailure(file.getId(), null, MODEL, "It failed.", trans);
+				fail("A missing type should be rejected");
+			} catch (TskCoreException expected) {
+				// expected
+			}
+			try {
+				noteManager.recordFailure(file.getId(), summaryType, null, "It failed.", trans);
+				fail("A missing author should be rejected");
+			} catch (TskCoreException expected) {
+				// expected
+			}
+			try {
+				noteManager.recordFailure(file.getId(), summaryType, MODEL, "It failed.", null);
+				fail("A missing transaction should be rejected");
+			} catch (TskCoreException expected) {
+				// expected
+			}
+		} finally {
+			trans.rollback();
+		}
+		assertTrue(notesOn(caseDB, file.getId(), summaryType).isEmpty());
+	}
+
+	/**
+	 * Opening a 9.7 case, the schema CT 4.0.0 shipped with, must add the two
+	 * failure columns and leave every existing note reading as having no error.
+	 * The 9.7 database is made by taking a new case back apart.
+	 */
+	@Test
+	public void upgradeFromSchema9dot7Test() throws Exception {
+		String upgradeDbPath = newDbPath("NoteApiUpgrade97Test.db");
+
+		SleuthkitCase newCase = SleuthkitCase.newCase(upgradeDbPath);
+		long caseObjectId;
+		Note existing;
+		try {
+			caseObjectId = newCase.getCaseObjectId();
+			Author author = newCase.getAuthorManager().getOrCreateAuthor(TskData.TSK_AUTHOR_TYPE_ENUM.AI, "model-1", "Some Model");
+			NoteType type = newCase.getNoteManager().getNoteType(NoteType.BuiltIn.AI_SUMMARY.getTypeName()).get();
+			existing = addNote(newCase, new NewNoteRequest(caseObjectId, type, "Written under 9.7", author));
+		} finally {
+			newCase.close();
+		}
+
+		try (java.sql.Connection connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + upgradeDbPath);
+				Statement s = connection.createStatement()) {
+			s.executeUpdate("ALTER TABLE tsk_notes DROP COLUMN last_error");
+			s.executeUpdate("ALTER TABLE tsk_notes DROP COLUMN last_error_time");
+			s.executeUpdate("UPDATE tsk_db_info SET schema_minor_ver = 7");
+			s.executeUpdate("UPDATE tsk_db_info_extended SET value = '7' WHERE name = 'SCHEMA_MINOR_VERSION'");
+		}
+
+		SleuthkitCase upgradedCase = SleuthkitCase.openCase(upgradeDbPath);
+		try {
+			try (SleuthkitCase.CaseDbConnection connection = upgradedCase.getConnection();
+					Statement s = connection.createStatement();
+					ResultSet rs = s.executeQuery("SELECT schema_ver, schema_minor_ver FROM tsk_db_info")) {
+				rs.next();
+				assertEquals(9, rs.getInt("schema_ver"));
+				assertEquals(8, rs.getInt("schema_minor_ver"));
+			} catch (SQLException ex) {
+				throw new TskCoreException("Error reading the schema version", ex);
+			}
+
+			// The note written before the upgrade is untouched and has no error.
+			Note read = noteById(upgradedCase, existing.getNoteId()).get();
+			assertEquals("Written under 9.7", read.getBody());
+			assertFalse(read.getLastError().isPresent());
+			assertFalse(read.getLastErrorTime().isPresent());
+
+			// And the new columns work.
+			Author author = upgradedCase.getAuthorManager().getOrCreateAuthor(TskData.TSK_AUTHOR_TYPE_ENUM.AI, "model-1", "Some Model");
+			NoteType type = upgradedCase.getNoteManager().getNoteType(NoteType.BuiltIn.AI_SUMMARY.getTypeName()).get();
+			Note failed = recordFailure(upgradedCase, caseObjectId, type, author, "Failed after the upgrade.");
+			assertEquals(existing.getNoteId(), failed.getNoteId());
+			assertEquals("Failed after the upgrade.", noteById(upgradedCase, existing.getNoteId()).get().getLastError().orElse(null));
+		} finally {
+			upgradedCase.close();
+		}
+	}
+
+	/** The notes the ordinary read returns, or with the failure-only ones too. */
+	private static List<Note> currentNotes(SleuthkitCase skCase, long objId, NoteType type, boolean includeFailureOnly)
+			throws TskCoreException {
+		Map<Long, List<Note>> byObject = skCase.getNoteManager().getCurrentNotes(
+				Collections.singletonList(objId), Collections.singletonList(type), null, includeFailureOnly);
+		return byObject.getOrDefault(objId, Collections.emptyList());
+	}
+
+	/** Record a failure on a note and commit it. */
+	private static Note recordFailure(SleuthkitCase skCase, long objId, NoteType type, Author author, String message)
+			throws TskCoreException {
+		SleuthkitCase.CaseDbTransaction trans = skCase.beginTransaction();
+		try {
+			Note note = skCase.getNoteManager().recordFailure(objId, type, author, message, trans);
+			trans.commit();
+			trans = null;
+			return note;
+		} finally {
+			if (trans != null) {
+				trans.rollback();
+			}
 		}
 	}
 
@@ -908,6 +1164,8 @@ public class NoteTest {
 		assertEquals(expected.getRootNoteId(), actual.getRootNoteId());
 		assertEquals(expected.isDeleted(), actual.isDeleted());
 		assertEquals(expected.getAnalysisResultId(), actual.getAnalysisResultId());
+		assertEquals(expected.getLastError(), actual.getLastError());
+		assertEquals(expected.getLastErrorTime(), actual.getLastErrorTime());
 	}
 
 	/**

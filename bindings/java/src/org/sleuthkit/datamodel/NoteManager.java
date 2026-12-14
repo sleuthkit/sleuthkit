@@ -103,7 +103,7 @@ public final class NoteManager {
 			= "SELECT notes.note_id, notes.obj_id, notes.data_source_obj_id, notes.note_type_id, "
 			+ "notes.body, notes.payload, notes.author_id, "
 			+ "notes.configuration, notes.created_time, notes.modified_time, notes.parent_note_id, notes.root_note_id, "
-			+ "notes.is_deleted, notes.analysis_result_id, "
+			+ "notes.is_deleted, notes.analysis_result_id, notes.last_error, notes.last_error_time, "
 			+ "types.type_name, types.note_type_display_name, types.description, "
 			+ "authors.author_type, authors.author_name, authors.author_display_name "
 			+ "FROM tsk_notes notes "
@@ -384,7 +384,8 @@ public final class NoteManager {
 		try {
 			long modifiedTime = System.currentTimeMillis();
 			PreparedStatement update = connection.getPreparedStatement(
-					"UPDATE tsk_notes SET body = ?, payload = ?, configuration = ?, modified_time = ? WHERE note_id = ?",
+					"UPDATE tsk_notes SET body = ?, payload = ?, configuration = ?, modified_time = ?, "
+					+ "last_error = NULL, last_error_time = NULL WHERE note_id = ?",
 					Statement.NO_GENERATED_KEYS);
 			update.clearParameters();
 			update.setString(1, body);
@@ -394,14 +395,121 @@ public final class NoteManager {
 			update.setLong(5, noteId);
 			connection.executeUpdate(update);
 
+			// Writing the text is what clears a recorded failure: the attempt it described has been
+			// superseded by one that worked.
 			Note revised = new Note(noteId, existing.getObjectId(), existing.getDataSourceObjectId().orElse(null),
 					existing.getType(), body, payload, author, configuration, existing.getCreatedTime(), modifiedTime,
 					existing.getParentNoteId().orElse(null), existing.getRootNoteId(), false,
-					existing.getAnalysisResultId().orElse(null));
+					existing.getAnalysisResultId().orElse(null), null, null);
 			trans.registerUpdatedNote(revised);
 			return revised;
 		} catch (SQLException ex) {
 			throw new TskCoreException(String.format("Error revising note with id = %d", noteId), ex);
+		}
+	}
+
+	/**
+	 * Record that an attempt to write a note's text failed, as part of the
+	 * caller's transaction.
+	 *
+	 * If the author already has a note of this type on the object, only its
+	 * error is set: the body, payload, configuration and modified time stay as
+	 * the last attempt that worked left them, so the note holds both its last
+	 * good text and the error. If there is none, one is created with an empty
+	 * body and the error (see Note.isFailureOnly()), so the failure has
+	 * somewhere to live. Either way a later reviseNote() clears the error.
+	 *
+	 * Only the author's own top level note is considered, the one reviseNote()
+	 * would edit.
+	 *
+	 * The event for a note created here carries it as it was added, with an
+	 * empty body and no error, since the error is set just after the insert.
+	 *
+	 * @param objId   The object the note is about.
+	 * @param type    The note type.
+	 * @param author  Who was writing it.
+	 * @param message Why the attempt failed. Required and not empty.
+	 * @param trans   Transaction to use.
+	 *
+	 * @return The note, with the error set.
+	 *
+	 * @throws TskCoreException
+	 */
+	public Note recordFailure(long objId, NoteType type, Author author, String message, CaseDbTransaction trans) throws TskCoreException {
+		if (type == null) {
+			throw new TskCoreException("Illegal argument passed to recordFailure: note type is required.");
+		}
+		if (author == null) {
+			throw new TskCoreException("Illegal argument passed to recordFailure: author is required.");
+		}
+		if (message == null || message.isEmpty()) {
+			throw new TskCoreException("Illegal argument passed to recordFailure: message is required.");
+		}
+		if (trans == null) {
+			throw new TskCoreException("Illegal argument passed to recordFailure: transaction is required.");
+		}
+
+		CaseDbConnection connection = trans.getConnection();
+		Optional<Note> own = getOwnNote(objId, type, author, connection);
+		boolean created = own.isEmpty();
+		long noteId = created
+				? addNotes(Collections.singletonList(new NewNoteRequest(objId, type, "", author)), trans).get(0).getNoteId()
+				: own.get().getNoteId();
+
+		try {
+			PreparedStatement update = connection.getPreparedStatement(
+					"UPDATE tsk_notes SET last_error = ?, last_error_time = ? WHERE note_id = ?",
+					Statement.NO_GENERATED_KEYS);
+			update.clearParameters();
+			update.setString(1, message);
+			update.setLong(2, System.currentTimeMillis());
+			update.setLong(3, noteId);
+			connection.executeUpdate(update);
+		} catch (SQLException ex) {
+			throw new TskCoreException(String.format("Error recording a failure on note with id = %d", noteId), ex);
+		}
+
+		Note recorded = getNoteById(noteId, connection).orElseThrow(()
+				-> new TskCoreException(String.format("Note with id = %d is missing right after recording a failure on it", noteId)));
+		if (!created) {
+			trans.registerUpdatedNote(recorded);
+		}
+		return recorded;
+	}
+
+	/**
+	 * Get the author's own top level, live note of a type on an object,
+	 * whether or not it holds any text.
+	 *
+	 * @param objId      The object.
+	 * @param type       The note type.
+	 * @param author     The author.
+	 * @param connection Database connection to use.
+	 *
+	 * @return The newest such note, or Optional.empty if there is none.
+	 *
+	 * @throws TskCoreException
+	 */
+	private Optional<Note> getOwnNote(long objId, NoteType type, Author author, CaseDbConnection connection) throws TskCoreException {
+		String queryString = NOTE_SELECT + "WHERE notes.obj_id = " + objId
+				+ " AND notes.note_type_id = " + type.getNoteTypeId()
+				+ " AND notes.author_id = " + author.getAuthorId()
+				+ " AND notes.parent_note_id IS NULL AND notes.is_deleted = 0" + NOTE_ORDER;
+
+		db.acquireSingleUserCaseReadLock();
+		try (Statement s = connection.createStatement();
+				ResultSet rs = connection.executeQuery(s, queryString)) {
+
+			Note newest = null;
+			while (rs.next()) {
+				newest = getNoteFromResultSet(rs);
+			}
+			return Optional.ofNullable(newest);
+		} catch (SQLException ex) {
+			throw new TskCoreException(String.format("Error getting the notes of author with id = %d on object with id = %d",
+					author.getAuthorId(), objId), ex);
+		} finally {
+			db.releaseSingleUserCaseReadLock();
 		}
 	}
 
@@ -496,11 +604,38 @@ public final class NoteManager {
 	 */
 	public Map<Long, List<Note>> getCurrentNotes(Collection<Long> objIds, Collection<NoteType> types,
 			Collection<TSK_AUTHOR_TYPE_ENUM> authorTypes) throws TskCoreException {
+		return getCurrentNotes(objIds, types, authorTypes, false);
+	}
+
+	/**
+	 * Read the live notes of several types on many objects, optionally with
+	 * the notes that hold only an error.
+	 *
+	 * A note whose first attempt failed has an error and no text (see
+	 * Note.isFailureOnly()). It is not an answer, so the other read leaves it
+	 * out, and so do the counts: a consumer that treats a note's existence as
+	 * "this was answered" would otherwise believe it. Ask for it here when the
+	 * error is what is wanted, or when a note is about to be written and the
+	 * failure-only one is the place to write it.
+	 *
+	 * @param objIds             The objects.
+	 * @param types              The note types. Required and must not be empty.
+	 * @param authorTypes        The author types to include, or null for every
+	 *                           type. Must not be empty when given.
+	 * @param includeFailureOnly True to include notes that have an error and no
+	 *                           text.
+	 *
+	 * @return Map of object id to its notes, oldest first.
+	 *
+	 * @throws TskCoreException
+	 */
+	public Map<Long, List<Note>> getCurrentNotes(Collection<Long> objIds, Collection<NoteType> types,
+			Collection<TSK_AUTHOR_TYPE_ENUM> authorTypes, boolean includeFailureOnly) throws TskCoreException {
 		requireTypes(types);
 		if (authorTypes != null) {
 			requireAuthorTypes(authorTypes);
 		}
-		return getCurrentNotes(objIds, types, authorTypes, "Error getting current notes for %d objects");
+		return getCurrentNotes(objIds, types, authorTypes, includeFailureOnly, "Error getting current notes for %d objects");
 	}
 
 	/**
@@ -548,7 +683,7 @@ public final class NoteManager {
 			for (List<Long> chunk : partitionIds(objIds)) {
 				String queryString = "SELECT notes.obj_id, notes.note_type_id, COUNT(*) AS count FROM tsk_notes notes "
 						+ "INNER JOIN tsk_authors authors ON notes.author_id = authors.author_id "
-						+ "WHERE " + currentNotesPredicate(chunk, types, authorTypes)
+						+ "WHERE " + currentNotesPredicate(chunk, types, authorTypes, false)
 						+ " GROUP BY notes.obj_id, notes.note_type_id";
 				try (ResultSet rs = connection.executeQuery(s, queryString)) {
 					while (rs.next()) {
@@ -575,6 +710,7 @@ public final class NoteManager {
 	 * @param objIds       The objects.
 	 * @param types        The note types, already validated.
 	 * @param authorTypes  The author types to include, or null for no filter.
+	 * @param includeFailureOnly Whether to include notes that hold only an error.
 	 * @param errorMessage Format string taking the chunk size.
 	 *
 	 * @return Map of object id to its notes, oldest first.
@@ -582,14 +718,14 @@ public final class NoteManager {
 	 * @throws TskCoreException
 	 */
 	private Map<Long, List<Note>> getCurrentNotes(Collection<Long> objIds, Collection<NoteType> types,
-			Collection<TSK_AUTHOR_TYPE_ENUM> authorTypes, String errorMessage) throws TskCoreException {
+			Collection<TSK_AUTHOR_TYPE_ENUM> authorTypes, boolean includeFailureOnly, String errorMessage) throws TskCoreException {
 		if (objIds == null) {
 			throw new TskCoreException("Illegal argument passed to getCurrentNotes: object ids are required.");
 		}
 
 		Map<Long, List<Note>> notesByObject = new HashMap<>();
 		for (List<Long> chunk : partitionIds(objIds)) {
-			List<Note> notes = getNotes(NOTE_SELECT + "WHERE " + currentNotesPredicate(chunk, types, authorTypes) + NOTE_ORDER,
+			List<Note> notes = getNotes(NOTE_SELECT + "WHERE " + currentNotesPredicate(chunk, types, authorTypes, includeFailureOnly) + NOTE_ORDER,
 					String.format(errorMessage, chunk.size()));
 			for (Note note : notes) {
 				notesByObject.computeIfAbsent(note.getObjectId(), key -> new ArrayList<>()).add(note);
@@ -605,12 +741,15 @@ public final class NoteManager {
 	 * @param objIdChunk  The objects, already chunked.
 	 * @param types       The note types.
 	 * @param authorTypes The author types to include, or null for no filter.
+	 * @param includeFailureOnly Whether notes that hold only an error are
+	 *                    included. Left out otherwise, since they are not an
+	 *                    answer and a consumer must not mistake one for one.
 	 *
 	 * @return The predicate, with every column qualified by the notes or
 	 *         authors alias.
 	 */
 	private static String currentNotesPredicate(List<Long> objIdChunk, Collection<NoteType> types,
-			Collection<TSK_AUTHOR_TYPE_ENUM> authorTypes) {
+			Collection<TSK_AUTHOR_TYPE_ENUM> authorTypes, boolean includeFailureOnly) {
 
 		List<Long> typeIds = new ArrayList<>(types.size());
 		for (NoteType type : types) {
@@ -620,6 +759,9 @@ public final class NoteManager {
 		StringBuilder predicate = new StringBuilder();
 		predicate.append("notes.obj_id IN (").append(toIdList(objIdChunk)).append(")")
 				.append(" AND notes.note_type_id IN (").append(toIdList(typeIds)).append(")");
+		if (!includeFailureOnly) {
+			predicate.append(" AND NOT (notes.last_error IS NOT NULL AND notes.body = '')");
+		}
 		if (authorTypes != null) {
 			List<Long> authorTypeIds = new ArrayList<>(authorTypes.size());
 			for (TSK_AUTHOR_TYPE_ENUM authorType : authorTypes) {
@@ -1054,7 +1196,8 @@ public final class NoteManager {
 		return new Note(rs.getLong("note_id"), rs.getLong("obj_id"), getNullableLong(rs, "data_source_obj_id"),
 				type, rs.getString("body"), rs.getString("payload"), author, rs.getString("configuration"),
 				rs.getLong("created_time"), getNullableLong(rs, "modified_time"), getNullableLong(rs, "parent_note_id"),
-				rs.getLong("root_note_id"), rs.getInt("is_deleted") != 0, getNullableLong(rs, "analysis_result_id"));
+				rs.getLong("root_note_id"), rs.getInt("is_deleted") != 0, getNullableLong(rs, "analysis_result_id"),
+				rs.getString("last_error"), getNullableLong(rs, "last_error_time"));
 	}
 
 	/**
@@ -1195,7 +1338,7 @@ public final class NoteManager {
 		 */
 		Note toNote(long noteId) {
 			return new Note(noteId, objId, dataSourceObjId, type, body, payload, author, configuration, createdTime,
-					null, parentNoteId, rootNoteId == null ? noteId : rootNoteId, false, analysisResultId);
+					null, parentNoteId, rootNoteId == null ? noteId : rootNoteId, false, analysisResultId, null, null);
 		}
 	}
 

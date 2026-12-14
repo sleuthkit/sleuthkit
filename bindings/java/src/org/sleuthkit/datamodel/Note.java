@@ -49,6 +49,8 @@ public final class Note {
 	private final long rootNoteId;
 	private final boolean isDeleted;
 	private final Long analysisResultId;
+	private final String lastError;
+	private final Long lastErrorTime;
 
 	/**
 	 * Constructs a note from a persisted row.
@@ -72,10 +74,14 @@ public final class Note {
 	 * @param isDeleted        True if this note has been retracted.
 	 * @param analysisResultId The scored finding this note explains, null if it
 	 *                         explains none.
+	 * @param lastError        Why the last attempt to write this note's text
+	 *                         failed, null if the last attempt succeeded.
+	 * @param lastErrorTime    When that attempt failed, epoch milliseconds,
+	 *                         null when lastError is.
 	 */
 	Note(long noteId, long objId, Long dataSourceObjId, NoteType type, String body, String payload,
 			Author author, String configuration, long createdTime, Long modifiedTime, Long parentNoteId,
-			long rootNoteId, boolean isDeleted, Long analysisResultId) {
+			long rootNoteId, boolean isDeleted, Long analysisResultId, String lastError, Long lastErrorTime) {
 		this.noteId = noteId;
 		this.objId = objId;
 		this.dataSourceObjId = dataSourceObjId;
@@ -90,6 +96,8 @@ public final class Note {
 		this.rootNoteId = rootNoteId;
 		this.isDeleted = isDeleted;
 		this.analysisResultId = analysisResultId;
+		this.lastError = lastError;
+		this.lastErrorTime = lastErrorTime;
 	}
 
 	/**
@@ -230,5 +238,41 @@ public final class Note {
 	 */
 	public Optional<Long> getAnalysisResultId() {
 		return Optional.ofNullable(analysisResultId);
+	}
+
+	/**
+	 * Gets why the last attempt to write this note's text failed. Writing the
+	 * text successfully, with NoteManager.reviseNote(), clears it. The body is
+	 * left as the last attempt that worked wrote it, so a note can hold both
+	 * its last good text and the last error.
+	 *
+	 * @return Optional with the error message, empty if the last attempt
+	 *         succeeded.
+	 */
+	public Optional<String> getLastError() {
+		return Optional.ofNullable(lastError);
+	}
+
+	/**
+	 * Gets when the last attempt to write this note's text failed, in epoch
+	 * milliseconds. Separate from getModifiedTime(), which is when the text
+	 * last changed: a failure does not change the text.
+	 *
+	 * @return Optional with the time, empty if the last attempt succeeded.
+	 */
+	public Optional<Long> getLastErrorTime() {
+		return Optional.ofNullable(lastErrorTime);
+	}
+
+	/**
+	 * Indicates whether this note has an error but no text, because the first
+	 * attempt to write it failed. It is a place to keep the error until an
+	 * attempt succeeds, not an answer: NoteManager leaves these out of its
+	 * reads and counts unless asked for them.
+	 *
+	 * @return True if the note has an error and an empty body.
+	 */
+	public boolean isFailureOnly() {
+		return lastError != null && body.isEmpty();
 	}
 }

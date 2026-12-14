@@ -387,6 +387,8 @@ class CaseDatabaseFactory {
 				+ "root_note_id " + dbQueryHelper.getBigIntType() + ", "	// root of the thread; own note_id on a root, set just after the insert
 				+ "is_deleted INTEGER NOT NULL DEFAULT 0, "	// boolean, retracted but kept so replies stay reachable
 				+ "analysis_result_id " + dbQueryHelper.getBigIntType() + ", "	// the scored finding this note explains
+				+ "last_error TEXT, "	// why the last attempt to write the text failed; null when it succeeded. The body keeps the last text that worked
+				+ "last_error_time " + dbQueryHelper.getBigIntType() + ", "	// epoch MILLIS of that failure; null when last_error is
 				+ "FOREIGN KEY(obj_id) REFERENCES tsk_objects(obj_id) ON DELETE CASCADE, "
 				+ "FOREIGN KEY(data_source_obj_id) REFERENCES tsk_objects(obj_id) ON DELETE CASCADE, "
 				+ "FOREIGN KEY(note_type_id) REFERENCES tsk_note_types(note_type_id), "
