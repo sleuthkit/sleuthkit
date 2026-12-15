@@ -25,8 +25,10 @@
  * \file RIRecord.cpp
  *
  */
+#include <algorithm>
 #include <exception>
 #include <memory>
+#include <vector>
 
 // Local includes
 #include "RIRecord.h"
@@ -111,6 +113,36 @@ namespace Rejistry {
     }
 
     NKRecord::NKRecordUniqPtrList RIRecord::getSubkeys() const {
+        std::vector<uint32_t> activePath(1, _offset);
+        return getSubkeysOnPath(activePath);
+    }
+
+    // An ri list whose sub-list is an ri list still being read further up
+    // would read itself again, without end, until the stack overflows: an ri
+    // list that lists itself, or two that list each other. That sub-list is
+    // unusable. A sub-list listed twice without such a loop is still read
+    // twice.
+    NKRecord::NKRecordUniqPtrList RIRecord::getSubkeysOfList(const SubkeyListRecord& list, std::vector<uint32_t>& activePath) const {
+        const RIRecord* ri = dynamic_cast<const RIRecord*>(&list);
+        if (ri == nullptr) {
+            return list.getSubkeys();
+        }
+        if (std::find(activePath.begin(), activePath.end(), ri->_offset) != activePath.end()) {
+            throw RegistryParseException("Subkey index list leads back into itself.");
+        }
+        activePath.push_back(ri->_offset);
+        try {
+            NKRecord::NKRecordUniqPtrList subkeys = ri->getSubkeysOnPath(activePath);
+            activePath.pop_back();
+            return subkeys;
+        }
+        catch (...) {
+            activePath.pop_back();
+            throw;
+        }
+    }
+
+    NKRecord::NKRecordUniqPtrList RIRecord::getSubkeysOnPath(std::vector<uint32_t>& activePath) const {
         NKRecord::NKRecordUniqPtrList finalNKRecordList;
         bool canSkip = false;
         bool pastCell = false;
@@ -123,7 +155,7 @@ namespace Rejistry {
                 subkeyLists.push_back(getSubkeyListAt(index));
             }
             for (const auto& subkeyList : subkeyLists) {
-                for (auto& nk : subkeyList->getSubkeys()) {
+                for (auto& nk : getSubkeysOfList(*subkeyList, activePath)) {
                     finalNKRecordList.push_back(std::move(nk));
                 }
             }
@@ -132,7 +164,7 @@ namespace Rejistry {
 
         for (uint16_t index = 0; index < length; ++index) {
             try {
-                for (auto& nk : getSubkeyListAt(index)->getSubkeys()) {
+                for (auto& nk : getSubkeysOfList(*getSubkeyListAt(index), activePath)) {
                     finalNKRecordList.push_back(std::move(nk));
                 }
             }
