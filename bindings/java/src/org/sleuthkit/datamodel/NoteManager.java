@@ -450,12 +450,20 @@ public final class NoteManager {
 		}
 
 		try {
+			// is_deleted = 0 in the WHERE clause, checked against the row count below,
+			// catches a delete that lands between the check above and this update:
+			// without it, a concurrently soft-deleted note would silently come back
+			// with a new payload.
 			PreparedStatement update = connection.getPreparedStatement(
-					"UPDATE tsk_notes SET payload = ? WHERE note_id = ?", Statement.NO_GENERATED_KEYS);
+					"UPDATE tsk_notes SET payload = ? WHERE note_id = ? AND is_deleted = 0", Statement.NO_GENERATED_KEYS);
 			update.clearParameters();
 			update.setString(1, payload);
 			update.setLong(2, noteId);
 			connection.executeUpdate(update);
+			if (update.getUpdateCount() == 0) {
+				throw new TskCoreException(String.format(
+						"Cannot change the payload of note with id = %d, it was deleted concurrently.", noteId));
+			}
 
 			Note changed = getNoteById(noteId, connection).orElseThrow(()
 					-> new TskCoreException(String.format("Note with id = %d is missing right after changing its payload", noteId)));
@@ -515,14 +523,21 @@ public final class NoteManager {
 				: own.get().getNoteId();
 
 		try {
+			// is_deleted = 0, checked against the row count below, catches the note
+			// being deleted between getOwnNote()/addNotes() above and this update: without
+			// it, a concurrently soft-deleted note would silently have an error attached.
 			PreparedStatement update = connection.getPreparedStatement(
-					"UPDATE tsk_notes SET last_error = ?, last_error_time = ? WHERE note_id = ?",
+					"UPDATE tsk_notes SET last_error = ?, last_error_time = ? WHERE note_id = ? AND is_deleted = 0",
 					Statement.NO_GENERATED_KEYS);
 			update.clearParameters();
 			update.setString(1, message);
 			update.setLong(2, System.currentTimeMillis());
 			update.setLong(3, noteId);
 			connection.executeUpdate(update);
+			if (update.getUpdateCount() == 0) {
+				throw new TskCoreException(String.format(
+						"Cannot record a failure on note with id = %d, it was deleted concurrently.", noteId));
+			}
 		} catch (SQLException ex) {
 			throw new TskCoreException(String.format("Error recording a failure on note with id = %d", noteId), ex);
 		}
