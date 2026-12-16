@@ -25,7 +25,10 @@
  * \file RIRecord.cpp
  *
  */
+#include <algorithm>
+#include <exception>
 #include <memory>
+#include <vector>
 
 // Local includes
 #include "RIRecord.h"
@@ -41,15 +44,12 @@ namespace Rejistry {
         }
     }
 
-    SubkeyListRecord::SubkeyListRecordPtrList RIRecord::getSubkeyLists() const {
-        SubkeyListRecord::SubkeyListRecordPtrList subkeyList;
-
+    uint16_t RIRecord::getReadableLength(bool& canSkip, bool& pastCell) const {
         uint16_t listLength = getListLength();
-        for (uint16_t index = 0; index < listLength; ++index) {
-            subkeyList.push_back(getSubkeyListAt(index));
-        }
-
-        return subkeyList;
+        uint32_t inCell = 0;
+        canSkip = entriesInCell(LIST_START_OFFSET, LIST_ENTRY_SIZE, inCell);
+        pastCell = canSkip && listLength > inCell;
+        return pastCell ? (uint16_t)inCell : listLength;
     }
 
     SubkeyListRecord::SubkeyListRecordPtr RIRecord::getSubkeyListAt(uint16_t index) const {
@@ -73,33 +73,118 @@ namespace Rejistry {
     // itself) cannot give a different answer and is skipped. That keeps one
     // lookup to one pass over each distinct sub-list, and stops a
     // self-referencing ri list from recursing until the stack overflows.
+    // A sub-list that can't be read, or that holds an unusable entry which
+    // may be the key, doesn't end the search: the key may be in a later
+    // sub-list. If none has it, that sub-list's error is thrown.
     NKRecord::NKRecordUniqPtr RIRecord::findSubkeyInLookup(const std::wstring& name, std::set<uint32_t>& searchedLists) const {
-        uint16_t listLength = getListLength();
-        for (uint16_t index = 0; index < listLength; ++index) {
-            uint32_t cellOffset = getSubkeyListCellOffset(index);
-            if (!searchedLists.insert(cellOffset).second) {
-                continue;
+        bool canSkip = false;
+        bool pastCell = false;
+        std::exception_ptr mayBeIt;
+        uint16_t length = getReadableLength(canSkip, pastCell);
+        for (uint16_t index = 0; index < length; ++index) {
+            try {
+                uint32_t cellOffset = getSubkeyListCellOffset(index);
+                if (!searchedLists.insert(cellOffset).second) {
+                    continue;
+                }
+                auto c = std::make_unique< Cell >(_buf, cellOffset);
+                NKRecord::NKRecordUniqPtr nk = c->getSubkeyList()->findSubkeyInLookup(name, searchedLists);
+                if (nk) {
+                    return nk;
+                }
             }
-            auto c = std::make_unique< Cell >(_buf, cellOffset);
-            NKRecord::NKRecordUniqPtr nk = c->getSubkeyList()->findSubkeyInLookup(name, searchedLists);
-            if (nk) {
-                return nk;
+            catch (RegistryParseException&) {
+                if (!canSkip) {
+                    throw;
+                }
+                if (!mayBeIt) {
+                    mayBeIt = std::current_exception();
+                }
             }
         }
 
+        if (mayBeIt) {
+            std::rethrow_exception(mayBeIt);
+        }
+        if (pastCell) {
+            throw RegistryParseException("Subkey index list claims more entries than its cell holds.");
+        }
         return nullptr;
     }
 
     NKRecord::NKRecordUniqPtrList RIRecord::getSubkeys() const {
-        NKRecord::NKRecordUniqPtrList finalNKRecordList;
+        std::vector<uint32_t> activePath(1, _offset);
+        return getSubkeysOnPath(activePath);
+    }
 
-        // Iterate over each of the subkey lists getting their subkeys.
-        for (const auto& subkeyList : getSubkeyLists()) {
-            for (auto& nk : subkeyList->getSubkeys()) {
-                finalNKRecordList.push_back(std::move(nk));
+    // An ri list whose sub-list is an ri list still being read further up
+    // would read itself again, without end, until the stack overflows: an ri
+    // list that lists itself, or two that list each other. That sub-list is
+    // unusable. A sub-list listed twice without such a loop is still read
+    // twice.
+    NKRecord::NKRecordUniqPtrList RIRecord::getSubkeysOfList(const SubkeyListRecord& list, std::vector<uint32_t>& activePath) const {
+        const RIRecord* ri = dynamic_cast<const RIRecord*>(&list);
+        if (ri == nullptr) {
+            return list.getSubkeys();
+        }
+        if (std::find(activePath.begin(), activePath.end(), ri->_offset) != activePath.end()) {
+            throw RegistryParseException("Subkey index list leads back into itself.");
+        }
+        activePath.push_back(ri->_offset);
+        try {
+            NKRecord::NKRecordUniqPtrList subkeys = ri->getSubkeysOnPath(activePath);
+            activePath.pop_back();
+            return subkeys;
+        }
+        catch (...) {
+            activePath.pop_back();
+            throw;
+        }
+    }
+
+    NKRecord::NKRecordUniqPtrList RIRecord::getSubkeysOnPath(std::vector<uint32_t>& activePath) const {
+        NKRecord::NKRecordUniqPtrList finalNKRecordList;
+        bool canSkip = false;
+        bool pastCell = false;
+        std::exception_ptr firstError;
+        uint16_t length = getReadableLength(canSkip, pastCell);
+
+        if (!canSkip) {
+            SubkeyListRecord::SubkeyListRecordPtrList subkeyLists;
+            for (uint16_t index = 0; index < length; ++index) {
+                subkeyLists.push_back(getSubkeyListAt(index));
+            }
+            for (const auto& subkeyList : subkeyLists) {
+                for (auto& nk : getSubkeysOfList(*subkeyList, activePath)) {
+                    finalNKRecordList.push_back(std::move(nk));
+                }
+            }
+            return finalNKRecordList;
+        }
+
+        for (uint16_t index = 0; index < length; ++index) {
+            try {
+                for (auto& nk : getSubkeysOfList(*getSubkeyListAt(index), activePath)) {
+                    finalNKRecordList.push_back(std::move(nk));
+                }
+            }
+            catch (RegistryParseException&) {
+                if (!firstError) {
+                    firstError = std::current_exception();
+                }
             }
         }
 
+        // A list none of whose sub-lists gives a usable subkey is unreadable,
+        // not empty.
+        if (finalNKRecordList.empty()) {
+            if (firstError) {
+                std::rethrow_exception(firstError);
+            }
+            if (pastCell) {
+                throw RegistryParseException("Subkey index list claims more entries than its cell holds.");
+            }
+        }
         return finalNKRecordList;
     }
 };

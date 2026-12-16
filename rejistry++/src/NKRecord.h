@@ -84,6 +84,14 @@ namespace Rejistry {
         std::wstring getName() const;
 
         /**
+         * Would getName() succeed? Makes the same checks without building
+         * the name.
+         * @throws RegistryParseException if the record's own fields can't be
+         * read.
+         */
+        bool hasReadableName() const;
+
+        /**
          * @returns true if the key has a parent key, false otherwise.
          */
         bool hasParentRecord() const;

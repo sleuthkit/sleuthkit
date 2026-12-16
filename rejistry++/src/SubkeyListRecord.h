@@ -68,10 +68,14 @@ namespace Rejistry {
          * Fetch the subkey with the given name from the subkey list.
          * Entries are read in list order and the first one whose name
          * matches (case-insensitively) is returned; the entries after it
-         * are not read.
+         * are not read. An entry that can't be used is skipped.
          * @param name The name of the subkey to fetch.
          * @returns The matching subkey record.
-         * @throws NoSuchElementException if no entry matches.
+         * @throws NoSuchElementException if no entry matches and none of the
+         * skipped entries can be the key.
+         * @throws RegistryParseException if no entry matches and a skipped
+         * entry may be the key, or the list claims more entries than its
+         * cell holds.
          */
         std::unique_ptr<NKRecord> getSubkey(const std::wstring& name) const;
 
@@ -89,6 +93,14 @@ namespace Rejistry {
          */
         virtual std::unique_ptr<NKRecord> findSubkeyInLookup(const std::wstring& name, std::set<uint32_t>& searchedLists) const;
 
+        /**
+         * Tell the list how many subkeys the key that owns it says it has. A
+         * list whose own length claims more entries than its cell holds then
+         * reads no more entries than that count, so leftover entries in the
+         * cell's unused room don't add keys. Unknown (0xFFFFFFFF) by default.
+         */
+        void setOwnerSubkeyCount(uint32_t count) { _ownerCount = count; }
+
     private:
         static const uint16_t LIST_LENGTH_OFFSET = 0x02;
 
@@ -97,6 +109,11 @@ namespace Rejistry {
          * The name comparison getSubkey() uses.
          */
         static bool nameMatches(const NKRecord& nk, const std::wstring& name);
+
+        /**
+         * The owning key's subkey count, as setOwnerSubkeyCount() gave it.
+         */
+        uint32_t _ownerCount = 0xFFFFFFFF;
 
         SubkeyListRecord();
         SubkeyListRecord(const SubkeyListRecord &) = delete;

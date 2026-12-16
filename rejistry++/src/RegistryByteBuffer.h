@@ -60,6 +60,24 @@ namespace Rejistry {
         ByteBuffer::ByteArray getData() const;
         ByteBuffer::ByteArray getData(const uint32_t offset, const uint32_t length) const;
 
+        /**
+         * @returns The number of bytes in the buffer.
+         */
+        uint32_t size() const;
+
+        /**
+         * Would getData(offset, length) find all its bytes in the buffer?
+         * Checks without reading or copying anything.
+         */
+        bool hasData(const uint32_t offset, const uint32_t length) const;
+
+        /**
+         * Do the two bytes at offset hold the given record signature, such as
+         * "nk"? Returns false, rather than throwing, when they lie past the
+         * end of the buffer.
+         */
+        bool hasSignature(const uint32_t offset, const char signature[2]) const;
+
         std::vector<std::wstring> getStringList() const;
         std::vector<std::wstring> getStringList(const uint32_t offset, const uint32_t length) const;
 

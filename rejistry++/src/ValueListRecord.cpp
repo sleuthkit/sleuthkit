@@ -38,25 +38,86 @@ namespace Rejistry {
     ValueListRecord::ValueListRecord(RegistryByteBuffer * buf, uint32_t offset, uint32_t numValues) 
         : Record(buf, offset), _numValues(numValues) {}
 
+    // An entry that is not a usable VK record is skipped and the entries
+    // after it are still read (see DirectSubkeyListRecord::getSubkeys for
+    // where such entries come from).
     VKRecord::VKRecordUniqPtrList ValueListRecord::getValues() const {
         VKRecord::VKRecordUniqPtrList valueList;
+        bool canSkip = false;
+        bool pastCell = false;
+        int64_t firstUnusable = -1;
+        uint32_t length = getReadableLength(canSkip, pastCell);
 
-        for (uint32_t index = 0; index < _numValues; ++index) {
-            valueList.push_back(getValueAt(index));
+        for (uint32_t index = 0; index < length; ++index) {
+            if (!canSkip) {
+                valueList.push_back(getValueAt(index));
+                continue;
+            }
+            if (entryIsVK(index)) {
+                try {
+                    valueList.push_back(getUsableValueAt(index));
+                    continue;
+                }
+                catch (RegistryParseException&) {
+                }
+            }
+            if (firstUnusable < 0) {
+                firstUnusable = index;
+            }
         }
 
+        // A list none of whose entries can be used is unreadable, not empty.
+        if (valueList.empty()) {
+            if (firstUnusable >= 0) {
+                getUsableValueAt((uint32_t)firstUnusable);
+                throw RegistryParseException("Value list entry cannot be used.");
+            }
+            if (pastCell) {
+                throw RegistryParseException("Value list claims more entries than its cell holds.");
+            }
+        }
         return valueList;
     }
 
     VKRecord::VKRecordUniqPtr ValueListRecord::getValue(const std::wstring& name) const {
-        for (uint32_t index = 0; index < _numValues; ++index) {
-            VKRecord::VKRecordUniqPtr valueRecord = getValueAt(index);
-            if ((!valueRecord->hasName() && name == VKRecord::DEFAULT_VALUE_NAME) ||
-                (_wcsicmp(name.c_str(), valueRecord->getName().c_str()) == 0)) {
-                return valueRecord;
+        bool canSkip = false;
+        bool pastCell = false;
+        int64_t firstUnusable = -1;     // value lists keep no name hashes: any unusable entry may be the value
+        uint32_t length = getReadableLength(canSkip, pastCell);
+
+        for (uint32_t index = 0; index < length; ++index) {
+            if (canSkip && !entryIsVK(index)) {
+                if (firstUnusable < 0) {
+                    firstUnusable = index;
+                }
+                continue;
+            }
+            try {
+                VKRecord::VKRecordUniqPtr valueRecord = getValueAt(index);
+                if ((!valueRecord->hasName() && name == VKRecord::DEFAULT_VALUE_NAME) ||
+                    (_wcsicmp(name.c_str(), valueRecord->getName().c_str()) == 0)) {
+                    return valueRecord;
+                }
+            }
+            catch (RegistryParseException&) {
+                if (!canSkip) {
+                    throw;
+                }
+                if (firstUnusable < 0) {
+                    firstUnusable = index;
+                }
             }
         }
 
+        // No match. If an entry could not be used, or the count claims entries
+        // past the list's cell, the value is not known to be missing.
+        if (firstUnusable >= 0) {
+            getUsableValueAt((uint32_t)firstUnusable);
+            throw RegistryParseException("Value list entry cannot be used.");
+        }
+        if (pastCell) {
+            throw RegistryParseException("Value list claims more entries than its cell holds.");
+        }
         throw NoSuchElementException("Failed to find value.");
     }
 
@@ -66,5 +127,37 @@ namespace Rejistry {
 
         auto c = std::make_unique< Cell >(_buf, offset);
         return c->getVKRecord();
+    }
+
+    VKRecord::VKRecordUniqPtr ValueListRecord::getUsableValueAt(uint32_t index) const {
+        VKRecord::VKRecordUniqPtr valueRecord = getValueAt(index);
+        if (!valueRecord->hasReadableName()) {
+            valueRecord->getName();     // throws the reason the name can't be read
+        }
+        return valueRecord;
+    }
+
+    bool ValueListRecord::entryIsVK(uint32_t index) const {
+        uint32_t relativeOffset = VALUE_LIST_OFFSET + (0x4 * index);
+        if (!_buf->hasData(_offset + relativeOffset, 4)) {
+            return false;
+        }
+        uint32_t cellOffset = REGFHeader::FIRST_HBIN_OFFSET + getDWord(relativeOffset);
+        return _buf->hasSignature(cellOffset + 0x4, "vk");
+    }
+
+    // Only entries inside the list's own cell are read, which also bounds a
+    // damaged value count. When the cell's size is unusable, the list is read
+    // as it always was.
+    uint32_t ValueListRecord::getReadableLength(bool& canSkip, bool& pastCell) const {
+        canSkip = false;
+        pastCell = false;
+        if (_numValues == 0) {
+            return 0;       // A key without values has a list at offset 0, with no cell.
+        }
+        uint32_t inCell = 0;
+        canSkip = entriesInCell(VALUE_LIST_OFFSET, 0x4, inCell);
+        pastCell = canSkip && _numValues > inCell;
+        return pastCell ? inCell : _numValues;
     }
 };
