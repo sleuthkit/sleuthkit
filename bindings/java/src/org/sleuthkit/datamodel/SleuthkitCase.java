@@ -113,7 +113,7 @@ public class SleuthkitCase {
 	private static final int MAX_DB_NAME_LEN_BEFORE_TIMESTAMP = 47;
 
 	static final CaseDbSchemaVersionNumber CURRENT_DB_SCHEMA_VERSION
-			= new CaseDbSchemaVersionNumber(9, 7);
+			= new CaseDbSchemaVersionNumber(9, 8);
 
 	private static final long BASE_ARTIFACT_ID = Long.MIN_VALUE; // Artifact ids will start at the lowest negative value
 	private static final Logger logger = Logger.getLogger(SleuthkitCase.class.getName());
@@ -1438,6 +1438,7 @@ public class SleuthkitCase {
 				dbSchemaVersion = updateFromSchema9dot4toSchema9dot5(dbSchemaVersion, connection);
 				dbSchemaVersion = updateFromSchema9dot5toSchema9dot6(dbSchemaVersion, connection);
 				dbSchemaVersion = updateFromSchema9dot6toSchema9dot7(dbSchemaVersion, connection);
+				dbSchemaVersion = updateFromSchema9dot7toSchema9dot8(dbSchemaVersion, connection);
 
 
 				statement = connection.createStatement();
@@ -3410,6 +3411,39 @@ public class SleuthkitCase {
 			statement.execute("CREATE INDEX tsk_os_account_attributes_os_account_obj_id_idx ON tsk_os_account_attributes(os_account_obj_id)");
 
 			return new CaseDbSchemaVersionNumber(9, 7);
+		} finally {
+			closeStatement(statement);
+			releaseSingleUserCaseWriteLock();
+		}
+	}
+
+	/**
+	 * 9.7 is the schema of the first release that had notes. 9.8 lets a note
+	 * hold the reason its last attempt failed next to the last text that worked.
+	 */
+	private CaseDbSchemaVersionNumber updateFromSchema9dot7toSchema9dot8(CaseDbSchemaVersionNumber schemaVersion, CaseDbConnection connection) throws SQLException, TskCoreException {
+		if (schemaVersion.getMajor() != 9) {
+			return schemaVersion;
+		}
+
+		if (schemaVersion.getMinor() != 7) {
+			return schemaVersion;
+		}
+
+		String bigIntDataType = "BIGINT";
+		if (this.dbType.equals(DbType.SQLITE)) {
+			bigIntDataType = "INTEGER";
+		}
+
+		Statement statement = connection.createStatement();
+		acquireSingleUserCaseWriteLock();
+		try {
+			// Both nullable with no default, so existing notes read as "the last attempt succeeded".
+			// One column per statement, as SQLite's ALTER TABLE ADD COLUMN takes only one.
+			statement.execute("ALTER TABLE tsk_notes ADD COLUMN last_error TEXT");
+			statement.execute("ALTER TABLE tsk_notes ADD COLUMN last_error_time " + bigIntDataType);
+
+			return new CaseDbSchemaVersionNumber(9, 8);
 		} finally {
 			closeStatement(statement);
 			releaseSingleUserCaseWriteLock();
