@@ -163,7 +163,7 @@ namespace Rejistry {
     struct WalkState {
         std::vector<uint32_t> ancestors;             // offsets of the keys on the current path
         std::set<uint32_t> walked;                   // offsets of the keys walked so far
-        std::map<uint32_t, std::pair<uint32_t, std::wstring>> listOwners;  // subkey list offset -> first key (offset, name) that listed it
+        std::map<uint32_t, std::pair<uint32_t, std::wstring>> listOwners;  // subkey list offset -> first key (offset, name) that got keys from it
     };
 
     /**
@@ -840,14 +840,20 @@ namespace Rejistry {
         // --- Recurse into subkeys (paired low-level + high-level) ---
         uint32_t ownOffset = RecordOffset::of(*nkRecord);
 
-        // A subkey list belongs to one key. If another key's walk already
-        // listed this one, its keys were reported there.
+        // A subkey list belongs to one key: the first whose walk got keys from
+        // it. If another key's walk already did, its keys were reported there.
+        // A key that got no keys from the list doesn't claim it: the library
+        // lists each key only under the key its parent field names, which can
+        // be a later key that shares the list.
         if (listOffset != 0) {
-            auto owner = walk.listOwners.emplace(listOffset, std::make_pair(ownOffset, displayName(*nkRecord)));
-            if (!owner.second && owner.first->second.first != ownOffset) {
-                std::wcout << prefix << "  shared subkey list: same list as key \"" << owner.first->second.second
+            auto owner = walk.listOwners.find(listOffset);
+            if (owner != walk.listOwners.end() && owner->second.first != ownOffset) {
+                std::wcout << prefix << "  shared subkey list: same list as key \"" << owner->second.second
                     << "\", not listed again" << std::endl;
                 return;
+            }
+            if (!nkSubkeys.empty()) {
+                walk.listOwners.emplace(listOffset, std::make_pair(ownOffset, displayName(*nkRecord)));
             }
         }
 
