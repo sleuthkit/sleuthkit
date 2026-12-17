@@ -70,6 +70,14 @@ namespace Rejistry {
          * number of entries is unknown.
          */
         bool entriesInCell(uint32_t firstEntry, uint32_t entrySize, uint32_t& count) const;
+
+        /**
+         * Do two key or value names match, the way Windows compares them:
+         * over their whole length, NULs included, ignoring case? Case is
+         * folded as _wcsicmp folds it, one NUL-free run at a time, so two
+         * names without a NUL compare exactly as _wcsicmp compares them.
+         */
+        static bool namesMatch(const std::wstring& a, const std::wstring& b);
     };
 
 };

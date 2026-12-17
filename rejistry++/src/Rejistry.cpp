@@ -131,11 +131,13 @@ namespace Rejistry {
     }
 
     /**
-     * The form in which SubkeyListRecord::getSubkey() and
-     * ValueListRecord::getValue() compare names: they use _wcsicmp on
-     * c_str(), so only the part before the first NUL counts, and in the C
-     * locale _wcsicmp folds ASCII letters only. Two siblings with the same
-     * key can make a lookup return the wrong one.
+     * Which names a lookup could confuse. SubkeyListRecord::getSubkey() and
+     * ValueListRecord::getValue() compare whole names (Record::namesMatch),
+     * and in the C locale _wcsicmp folds ASCII letters only. Two names equal
+     * as whole names are also equal up to their first NUL, so this key, the
+     * part before the first NUL, puts every such pair in one bucket, and
+     * also the pairs only the old c_str() compare confused, so a lookup
+     * that regressed to it would show.
      */
     std::wstring lookupKey(const std::wstring& name) {
         std::wstring key(name.c_str());

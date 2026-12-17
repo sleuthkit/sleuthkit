@@ -95,7 +95,7 @@ namespace Rejistry {
             try {
                 VKRecord::VKRecordUniqPtr valueRecord = getValueAt(index);
                 if ((!valueRecord->hasName() && name == VKRecord::DEFAULT_VALUE_NAME) ||
-                    (_wcsicmp(name.c_str(), valueRecord->getName().c_str()) == 0)) {
+                    namesMatch(name, valueRecord->getName())) {
                     return valueRecord;
                 }
             }

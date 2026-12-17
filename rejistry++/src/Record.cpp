@@ -27,6 +27,7 @@
  */
 
 #include <cstdlib>
+#include <cwchar>
 
 // Local includes
 #include "Record.h"
@@ -35,6 +36,31 @@ namespace Rejistry {
 
     std::string Record::getMagic() const {
         return getASCIIString(MAGIC_OFFSET, 0x2);
+    }
+
+    // Windows compares counted names, so a NUL is a character like any
+    // other. _wcsnicmp stops at a NUL, so each run between NULs is compared
+    // on its own; a NUL can only match a NUL.
+    bool Record::namesMatch(const std::wstring& a, const std::wstring& b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        size_t start = 0;
+        while (true) {
+            size_t nulA = a.find(L'\0', start);
+            size_t nulB = b.find(L'\0', start);
+            if (nulA != nulB) {
+                return false;
+            }
+            size_t end = (nulA == std::wstring::npos) ? a.size() : nulA;
+            if (end > start && _wcsnicmp(a.c_str() + start, b.c_str() + start, end - start) != 0) {
+                return false;
+            }
+            if (nulA == std::wstring::npos) {
+                return true;
+            }
+            start = nulA + 1;
+        }
     }
 
     // The cell's size field is the 4 bytes before its data; negative means
