@@ -54,7 +54,9 @@ namespace Rejistry {
 
     SubkeyListRecord::SubkeyListRecordPtr RIRecord::getSubkeyListAt(uint16_t index) const {
         auto c = std::make_unique< Cell >(_buf, getSubkeyListCellOffset(index));
-        return c->getSubkeyList();
+        SubkeyListRecord::SubkeyListRecordPtr list = c->getSubkeyList();
+        list->setOwnerCell(_ownerCell);
+        return list;
     }
 
     uint32_t RIRecord::getSubkeyListCellOffset(uint16_t index) const {
@@ -87,8 +89,7 @@ namespace Rejistry {
                 if (!searchedLists.insert(cellOffset).second) {
                     continue;
                 }
-                auto c = std::make_unique< Cell >(_buf, cellOffset);
-                NKRecord::NKRecordUniqPtr nk = c->getSubkeyList()->findSubkeyInLookup(name, searchedLists);
+                NKRecord::NKRecordUniqPtr nk = getSubkeyListAt(index)->findSubkeyInLookup(name, searchedLists);
                 if (nk) {
                     return nk;
                 }

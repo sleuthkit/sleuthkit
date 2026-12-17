@@ -165,6 +165,8 @@ namespace Rejistry {
 
         SubkeyListRecord::SubkeyListRecordPtr list = c->getSubkeyList();
         list->setOwnerSubkeyCount(getSubkeyCount());
+        // The record is the data of its cell, after the cell's 4-byte size.
+        list->setOwnerCell(_offset - 0x4 - REGFHeader::FIRST_HBIN_OFFSET);
         return list;
     }
 
