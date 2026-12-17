@@ -101,6 +101,16 @@ namespace Rejistry {
          */
         void setOwnerSubkeyCount(uint32_t count) { _ownerCount = count; }
 
+        /**
+         * Tell the list the cell offset of the key that owns it, as the key
+         * records of its subkeys hold it in their parent field. An entry
+         * whose key record names another parent is then not used: in a hive
+         * whose transaction logs were not applied, a list can name a cell
+         * that holds another key's record. An ri list passes the owner on to
+         * its sub-lists. Unknown by default, and then no parent is checked.
+         */
+        void setOwnerCell(uint32_t cellOffset) { _ownerCell = cellOffset; }
+
     private:
         static const uint16_t LIST_LENGTH_OFFSET = 0x02;
 
@@ -114,6 +124,13 @@ namespace Rejistry {
          * The owning key's subkey count, as setOwnerSubkeyCount() gave it.
          */
         uint32_t _ownerCount = 0xFFFFFFFF;
+
+        static const uint32_t UNKNOWN_CELL = 0xFFFFFFFF;
+
+        /**
+         * The owning key's cell offset, as setOwnerCell() gave it.
+         */
+        uint32_t _ownerCell = UNKNOWN_CELL;
 
         SubkeyListRecord();
         SubkeyListRecord(const SubkeyListRecord &) = delete;

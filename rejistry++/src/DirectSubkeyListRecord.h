@@ -50,10 +50,11 @@ namespace Rejistry {
 
         /**
          * Get the subkeys, in list order. An entry that is not a usable NK
-         * record, or whose name can't be read, is skipped and the entries
-         * after it are still read. Only entries inside the list's own cell
-         * are read; if the cell's size is unusable, the list is read as it
-         * always was, and the first unusable entry throws.
+         * record, whose record names another key as its parent, or whose
+         * name can't be read, is skipped and the entries after it are still
+         * read. Only entries inside the list's own cell are read; if the
+         * cell's size is unusable, the list is read as it always was, and
+         * the first unusable entry throws.
          * @throws RegistryParseException if the list has entries but none
          * is usable.
          */
@@ -73,6 +74,9 @@ namespace Rejistry {
     private:
         static const uint16_t LIST_START_OFFSET = 0x04;
 
+        // Where a key record holds the cell offset of its parent key.
+        static const uint32_t NK_PARENT_OFFSET = 0x10;
+
         uint32_t _itemSize = 0;
 
         std::unique_ptr<NKRecord> getSubkeyAt(uint16_t index) const;
@@ -84,11 +88,18 @@ namespace Rejistry {
         std::unique_ptr<NKRecord> getUsableSubkeyAt(uint16_t index) const;
 
         /**
-         * Does the entry at index name a cell that holds an NK record?
-         * Checked without an exception, so a list of damaged entries costs
-         * no more to read than a sound one.
+         * Throws a RegistryParseException saying why the entry at index,
+         * which was skipped, can't be used.
          */
-        bool entryIsNK(uint16_t index) const;
+        void throwUnusable(uint16_t index) const;
+
+        /**
+         * Does the entry at index name a cell that holds an NK record whose
+         * parent field names the key that owns this list, when that key is
+         * known? Checked without an exception, so a list of damaged entries
+         * costs no more to read than a sound one.
+         */
+        bool entryIsSubkey(uint16_t index) const;
 
         /**
          * How many entries to read: the list length, but no more entries

@@ -59,7 +59,7 @@ namespace Rejistry {
     }
 
     bool SubkeyListRecord::nameMatches(const NKRecord& nk, const std::wstring& name) {
-        return _wcsicmp(name.c_str(), nk.getName().c_str()) == 0;
+        return namesMatch(name, nk.getName());
     }
 
 };

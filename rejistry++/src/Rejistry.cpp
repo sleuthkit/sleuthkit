@@ -131,11 +131,13 @@ namespace Rejistry {
     }
 
     /**
-     * The form in which SubkeyListRecord::getSubkey() and
-     * ValueListRecord::getValue() compare names: they use _wcsicmp on
-     * c_str(), so only the part before the first NUL counts, and in the C
-     * locale _wcsicmp folds ASCII letters only. Two siblings with the same
-     * key can make a lookup return the wrong one.
+     * Which names a lookup could confuse. SubkeyListRecord::getSubkey() and
+     * ValueListRecord::getValue() compare whole names (Record::namesMatch),
+     * and in the C locale _wcsicmp folds ASCII letters only. Two names equal
+     * as whole names are also equal up to their first NUL, so this key, the
+     * part before the first NUL, puts every such pair in one bucket, and
+     * also the pairs only the old c_str() compare confused, so a lookup
+     * that regressed to it would show.
      */
     std::wstring lookupKey(const std::wstring& name) {
         std::wstring key(name.c_str());
@@ -163,7 +165,7 @@ namespace Rejistry {
     struct WalkState {
         std::vector<uint32_t> ancestors;             // offsets of the keys on the current path
         std::set<uint32_t> walked;                   // offsets of the keys walked so far
-        std::map<uint32_t, std::pair<uint32_t, std::wstring>> listOwners;  // subkey list offset -> first key (offset, name) that listed it
+        std::map<uint32_t, std::pair<uint32_t, std::wstring>> listOwners;  // subkey list offset -> first key (offset, name) that got keys from it
     };
 
     /**
@@ -840,14 +842,20 @@ namespace Rejistry {
         // --- Recurse into subkeys (paired low-level + high-level) ---
         uint32_t ownOffset = RecordOffset::of(*nkRecord);
 
-        // A subkey list belongs to one key. If another key's walk already
-        // listed this one, its keys were reported there.
+        // A subkey list belongs to one key: the first whose walk got keys from
+        // it. If another key's walk already did, its keys were reported there.
+        // A key that got no keys from the list doesn't claim it: the library
+        // lists each key only under the key its parent field names, which can
+        // be a later key that shares the list.
         if (listOffset != 0) {
-            auto owner = walk.listOwners.emplace(listOffset, std::make_pair(ownOffset, displayName(*nkRecord)));
-            if (!owner.second && owner.first->second.first != ownOffset) {
-                std::wcout << prefix << "  shared subkey list: same list as key \"" << owner.first->second.second
+            auto owner = walk.listOwners.find(listOffset);
+            if (owner != walk.listOwners.end() && owner->second.first != ownOffset) {
+                std::wcout << prefix << "  shared subkey list: same list as key \"" << owner->second.second
                     << "\", not listed again" << std::endl;
                 return;
+            }
+            if (!nkSubkeys.empty()) {
+                walk.listOwners.emplace(listOffset, std::make_pair(ownOffset, displayName(*nkRecord)));
             }
         }
 

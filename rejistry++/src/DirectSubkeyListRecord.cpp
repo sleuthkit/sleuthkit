@@ -35,7 +35,8 @@ namespace Rejistry {
     
     // Unusable entries come from damaged lists, and from hives whose
     // transaction logs were not applied: a list already written to the hive
-    // file can name a key cell that only the logs hold.
+    // file can name a key cell that only the logs hold, or a cell that holds
+    // another key's record.
     NKRecord::NKRecordUniqPtrList DirectSubkeyListRecord::getSubkeys() const {
         NKRecord::NKRecordUniqPtrList subkeyList;
         bool canSkip = false;
@@ -48,7 +49,7 @@ namespace Rejistry {
                 subkeyList.push_back(getSubkeyAt(index));
                 continue;
             }
-            if (entryIsNK(index)) {
+            if (entryIsSubkey(index)) {
                 try {
                     subkeyList.push_back(getUsableSubkeyAt(index));
                     continue;
@@ -64,8 +65,7 @@ namespace Rejistry {
         // A list none of whose entries can be used is unreadable, not empty.
         if (subkeyList.empty()) {
             if (firstUnusable >= 0) {
-                getUsableSubkeyAt((uint16_t)firstUnusable);
-                throw RegistryParseException("Subkey list entry cannot be used.");
+                throwUnusable((uint16_t)firstUnusable);
             }
             if (pastCell) {
                 throw RegistryParseException("Subkey list claims more entries than its cell holds.");
@@ -88,7 +88,7 @@ namespace Rejistry {
                 }
                 continue;
             }
-            if (entryIsNK(index)) {
+            if (entryIsSubkey(index)) {
                 try {
                     NKRecord::NKRecordUniqPtr nk = getSubkeyAt(index);
                     if (nameMatches(*nk, name)) {
@@ -107,8 +107,7 @@ namespace Rejistry {
         // No match. If an unusable entry may be the key, or the list claims
         // entries past its cell, the key is not known to be missing.
         if (mayBeIt >= 0) {
-            getUsableSubkeyAt((uint16_t)mayBeIt);
-            throw RegistryParseException("Subkey list entry cannot be used.");
+            throwUnusable((uint16_t)mayBeIt);
         }
         if (pastCell) {
             throw RegistryParseException("Subkey list claims more entries than its cell holds.");
@@ -132,13 +131,27 @@ namespace Rejistry {
         return nk;
     }
 
-    bool DirectSubkeyListRecord::entryIsNK(uint16_t index) const {
+    void DirectSubkeyListRecord::throwUnusable(uint16_t index) const {
+        getUsableSubkeyAt(index);       // throws if the entry names no key record, or its name can't be read
+        if (!entryIsSubkey(index)) {
+            throw RegistryParseException("Subkey list entry names a key with another parent.");
+        }
+        throw RegistryParseException("Subkey list entry cannot be used.");
+    }
+
+    bool DirectSubkeyListRecord::entryIsSubkey(uint16_t index) const {
         uint32_t relativeOffset = LIST_START_OFFSET + (index * _itemSize);
         if (!_buf->hasData(_offset + relativeOffset, 4)) {
             return false;
         }
         uint32_t cellOffset = REGFHeader::FIRST_HBIN_OFFSET + getDWord(relativeOffset);
-        return _buf->hasSignature(cellOffset + 0x4, "nk");
+        uint32_t recordOffset = cellOffset + 0x4;
+        if (!_buf->hasSignature(recordOffset, "nk")) {
+            return false;
+        }
+        return _ownerCell == UNKNOWN_CELL
+            || (_buf->hasData(recordOffset, NK_PARENT_OFFSET + 0x4)
+                && _buf->getDWord(recordOffset + NK_PARENT_OFFSET) == _ownerCell);
     }
 
     // A list whose length doesn't fit in its cell is damaged, and the cell's

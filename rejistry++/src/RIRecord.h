@@ -81,6 +81,10 @@ namespace Rejistry {
          */
         uint16_t getReadableLength(bool& canSkip, bool& pastCell) const;
 
+        /**
+         * The sub-list at index, told the cell of the key that owns this
+         * list: its entries are that key's subkeys too.
+         */
         SubkeyListRecordPtr getSubkeyListAt(uint16_t index) const;
 
         uint32_t getSubkeyListCellOffset(uint16_t index) const;
