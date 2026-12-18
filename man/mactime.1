@@ -47,7 +47,8 @@ Display version to STDOUT.
 .IP -m
 The month is given as a number instead of name (does not work with -y).
 .IP -y
-The date is displayed in ISO8601 format.
+The date is displayed in ISO8601 format and UTC.  A DATE_RANGE given with
+this option is interpreted as UTC too.
 .IP "-z TIME_ZONE"
 The timezone from where the data was collected.  The name of this argument
 is system dependent (examples include EST5EDT, GMT+1).  Does not work with -y.
@@ -59,6 +60,10 @@ yyyy-mm-dd for a starting date and no ending date. For an ending date,
 use yyyy-mm-dd..yyyy-mm-dd.
 Date can contain time, use format yyyy-mm-ddThh:mm:ss for starting and/or
 ending date.
+The starting date is included in the range and the ending date is not.
+The dates are interpreted in the effective time zone of the process, which
+is the local time zone unless one was given with -z.  With -y the dates are
+interpreted as UTC instead, matching the UTC dates that are printed.
 
 .SH LICENSE
 The changes from mactime in TCT and mac-daddy are distributed under the Common Public License, found in the 
