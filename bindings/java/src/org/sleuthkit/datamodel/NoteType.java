@@ -45,7 +45,8 @@ public final class NoteType {
 		AI_ENRICHMENT("AI Enrichment", "Additional context about an item produced by a model"),
 		REMEDIATION("Remediation", "Advice on what to do about an item"),
 		SCORE_RECOMMENDATION("Score Recommendation", "An advisory opinion on how an item should be scored"),
-		AI_SUMMARY("AI Summary", "A summary of the notable items on a host or on the case");
+		AI_SUMMARY("AI Summary", "A summary of the notable items on a host or on the case"),
+		INVESTIGATOR_NOTE("Investigator Note", "A working note an investigator keeps about the case");
 
 		private final String displayName;
 		private final String description;
