@@ -40,6 +40,11 @@
 #define S_IFDIR __S_IFDIR
 #endif
 
+#ifdef __OpenBSD__
+#include <sys/disklabel.h>
+#include <sys/ioctl.h>
+#include <sys/dkio.h>
+#endif
 
 
 /**
@@ -626,15 +631,58 @@ raw_open(int a_num_img, const TSK_TCHAR * const a_images[],
 
     /* Check that the first image file exists and is not a directory */
     first_seg_size = get_size_of_file_on_disk(a_images[0], raw_info->is_winobj);
+    
+ // retrieve the correct size of disks or partitions under OpenBSD
+#ifdef __OpenBSD__
+    unsigned int dl_ssize = 0;
+    if (first_seg_size <= 0) {
+        int temp_fd = open(a_images[0], O_RDONLY);
+        if (temp_fd != -1) {
+            struct disklabel dl;
+            if (ioctl(temp_fd, DIOCGDINFO, &dl) != -1) {
+                size_t len = strlen(a_images[0]);
+                char last_char = (len > 0) ? a_images[0][len - 1] : '\0';
+                
+                int is_partition = (last_char >= 'a' && last_char <= 'p' && last_char != 'c');
+                
+                TSK_OFF_T total_sectors = 0;
+                if (is_partition) {
+                    int part_idx = last_char - 'a';
+                    // Utilisation de dl.d_npartitions au lieu de DL_NPRT
+                    if (part_idx >= 0 && part_idx < dl.d_npartitions && dl.d_partitions[part_idx].p_size > 0) {
+                        total_sectors = (TSK_OFF_T)DL_GETPSIZE(&dl.d_partitions[part_idx]);
+                    } else {
+                        total_sectors = (TSK_OFF_T)DL_GETDSIZE(&dl);
+                    }
+                } else {
+                    total_sectors = (TSK_OFF_T)DL_GETDSIZE(&dl);
+                }
+                
+                first_seg_size = total_sectors * dl.d_secsize;
+                if (dl.d_secsize > 0) {
+                    dl_ssize = dl.d_secsize;
+                }
+            }
+            close(temp_fd);
+        }
+    }
+#endif
+    
+    
     if (first_seg_size < -1) {
         tsk_img_free(raw_info);
         return NULL;
     }
 
     /* Set the sector size */
-    img_info->sector_size = 512;
     if (a_ssize) {
         img_info->sector_size = a_ssize;
+    }
+    else if (dl_ssize > 0) {
+        img_info->sector_size = dl_ssize;
+    }
+    else {
+        img_info->sector_size = 512; // Valeur de repli si aucune autre info n'est disponible
     }
 #ifdef TSK_WIN32
     else if (is_windows_device_path(a_images[0])) {
