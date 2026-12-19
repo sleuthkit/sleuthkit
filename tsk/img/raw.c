@@ -40,7 +40,11 @@
 #define S_IFDIR __S_IFDIR
 #endif
 
-
+#ifdef __OpenBSD__
+#include <sys/disklabel.h>
+#include <sys/ioctl.h>
+#include <sys/dkio.h>
+#endif
 
 /**
  * \internal
@@ -626,6 +630,24 @@ raw_open(int a_num_img, const TSK_TCHAR * const a_images[],
 
     /* Check that the first image file exists and is not a directory */
     first_seg_size = get_size_of_file_on_disk(a_images[0], raw_info->is_winobj);
+
+// retrieve the correct size of disks or partitions under OpenBSD
+#ifdef __OpenBSD__
+    if (first_seg_size <= 0) {
+        int temp_fd = open(a_images[0], O_RDONLY);
+    if (temp_fd != -1) {
+        struct disklabel dl;
+        if (ioctl(temp_fd, DIOCGDINFO, &dl) != -1) {
+            first_seg_size = (TSK_OFF_T)dl.d_secperunit * dl.d_secsize;
+            if (dl.d_secsize > 0) {
+                img_info->sector_size = dl.d_secsize;
+            }
+        }
+        close(temp_fd);
+    }
+}
+#endif
+	
     if (first_seg_size < -1) {
         tsk_img_free(raw_info);
         return NULL;
