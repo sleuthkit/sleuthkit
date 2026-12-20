@@ -3476,6 +3476,8 @@ ntfs_sds_to_str(TSK_FS_INFO * a_fs, const ntfs_attr_sds * a_sds,
     ntfs_sid *sid = NULL;
 
     uint32_t owner_offset;
+    uint32_t ent_size;
+    uint64_t sid_offset;
     *a_sidstr = NULL;
 
     if ((a_fs == NULL) || (a_sds == NULL) || (a_sidstr == NULL)) {
@@ -3487,9 +3489,15 @@ ntfs_sds_to_str(TSK_FS_INFO * a_fs, const ntfs_attr_sds * a_sds,
 
     owner_offset =
         tsk_getu32(a_fs->endian, a_sds->self_rel_sec_desc.owner);
+    ent_size = tsk_getu32(a_fs->endian, a_sds->ent_size);
 
-    if (((uintptr_t) & a_sds->self_rel_sec_desc + owner_offset) >
-        ((uintptr_t) a_sds + tsk_getu32(a_fs->endian, a_sds->ent_size))) {
+    /* The owner offset is relative to the security descriptor and the fixed
+     * part of the SID is read below, so all of it has to sit inside the entry.
+     * Done in integers because owner_offset comes from the image and the
+     * pointer form wraps on a 32-bit build. */
+    sid_offset = (uint64_t) offsetof(ntfs_attr_sds, self_rel_sec_desc) +
+        owner_offset;
+    if (sid_offset + offsetof(ntfs_sid, sub_auth) > ent_size) {
         tsk_error_reset();
         tsk_error_set_errno(TSK_ERR_FS_INODE_COR);
         tsk_error_set_errstr
@@ -3513,6 +3521,16 @@ ntfs_sds_to_str(TSK_FS_INFO * a_fs, const ntfs_attr_sds * a_sds,
         unsigned int sid_str_len;
 
         //tsk_fprintf(stderr, "Sub-Authority Count: %i\n", sid->sub_auth_count);
+        if (sid_offset + offsetof(ntfs_sid, sub_auth) +
+            (uint64_t) sid->sub_auth_count * sizeof(sid->sub_auth[0]) >
+            ent_size) {
+            tsk_error_reset();
+            tsk_error_set_errno(TSK_ERR_FS_INODE_COR);
+            tsk_error_set_errstr
+                ("ntfs_sds_to_str: sub-authority list larger than a_sds length");
+            return 1;
+        }
+
         authority = 0;
         for (i = 0; i < 6; i++)
             authority += (uint64_t) sid->ident_auth[i] << ((5 - i) * 8);
@@ -3573,7 +3591,7 @@ ntfs_get_sds(TSK_FS_INFO * fs, uint32_t secid)
     uint32_t sii_sechash = 0;
     uint32_t sds_sechash = 0;
     uint64_t sds_file_off = 0;
-    //uint32_t sds_ent_size = 0;
+    uint32_t sds_ent_size = 0;
     uint64_t sii_sds_file_off = 0;
     uint32_t sii_sds_ent_size = 0;
 
@@ -3608,8 +3626,11 @@ ntfs_get_sds(TSK_FS_INFO * fs, uint32_t secid)
 		sii_sds_file_off = tsk_getu64(fs->endian, sii->sec_desc_off);
 		sii_sds_ent_size = tsk_getu32(fs->endian, sii->sec_desc_size);
 
-		// Check that we do not go out of bounds.
-		if (sii_sds_file_off > ntfs->sds_data.size) {
+		// Check that we do not go out of bounds. The entry header has to be
+		// there in full, because the fields below and the owner offset that
+		// ntfs_sds_to_str reads all live inside it.
+		if (ntfs->sds_data.size < sizeof(ntfs_attr_sds) ||
+			sii_sds_file_off > ntfs->sds_data.size - sizeof(ntfs_attr_sds)) {
 			tsk_error_reset();
 			tsk_error_set_errno(TSK_ERR_FS_GENFS);
 			tsk_error_set_errstr("ntfs_get_sds: SII offset too large (%" PRIu64
@@ -3627,6 +3648,18 @@ ntfs_get_sds(TSK_FS_INFO * fs, uint32_t secid)
 		sds =
 			(ntfs_attr_sds *)((uint8_t *)ntfs->sds_data.buffer +
 				sii_sds_file_off);
+
+		// The entry records its own length and ntfs_sds_to_str bounds the owner
+		// SID with it, so it must not reach past the stream that was read.
+		sds_ent_size = tsk_getu32(fs->endian, sds->ent_size);
+		if (sds_ent_size > ntfs->sds_data.size - sii_sds_file_off) {
+			tsk_error_reset();
+			tsk_error_set_errno(TSK_ERR_FS_GENFS);
+			tsk_error_set_errstr("ntfs_get_sds: SDS entry size too large (%"
+				PRIu32 ")", sds_ent_size);
+			continue;
+		}
+
 		sds_secid = tsk_getu32(fs->endian, sds->sec_id);
 		sds_sechash = tsk_getu32(fs->endian, sds->hash_sec_desc);
 		sds_file_off = tsk_getu64(fs->endian, sds->file_off);
@@ -3756,17 +3789,34 @@ ntfs_proc_sii(TSK_FS_INFO * fs, NTFS_SXX_BUFFER * sii_buffer)
         sii_buffer_offset += ntfs->idx_rsize_b) {
 
         uint8_t* idx_buffer_end = 0;
+        uint32_t rec_len;
 
         ntfs_idxrec *idxrec =
             (ntfs_idxrec *) & sii_buffer->buffer[sii_buffer_offset];
 
+        // Ensure that there is enough data for an idxrec
+        if (sii_buffer->size - sii_buffer_offset < sizeof(ntfs_idxrec)) {
+            if (tsk_verbose)
+                tsk_fprintf(stderr, "ntfs_proc_sii: truncated index record\n");
+            break;
+        }
+
+        /* Bytes from the start of the entry list to the end of the data that
+         * was read. The offsets below are relative to the list, and
+         * idx_rsize_b comes from the boot sector, so it can describe a record
+         * larger than what is in the buffer. */
+        rec_len = (uint32_t) (sii_buffer->size - sii_buffer_offset -
+            offsetof(ntfs_idxrec, list));
+        if (rec_len > ntfs->idx_rsize_b)
+            rec_len = ntfs->idx_rsize_b;
+
         // stop processing if we hit corrupt data
-        if (tsk_getu32(fs->endian, idxrec->list.begin_off) > ntfs->idx_rsize_b) {
+        if (tsk_getu32(fs->endian, idxrec->list.begin_off) > rec_len) {
             if (tsk_verbose)
                 tsk_fprintf(stderr, "ntfs_proc_sii: corrupt offset\n");
             break;
         }
-        else if (tsk_getu32(fs->endian, idxrec->list.bufend_off) > ntfs->idx_rsize_b) {
+        else if (tsk_getu32(fs->endian, idxrec->list.bufend_off) > rec_len) {
             if (tsk_verbose)
                 tsk_fprintf(stderr, "ntfs_proc_sii: corrupt offset\n");
             break;
