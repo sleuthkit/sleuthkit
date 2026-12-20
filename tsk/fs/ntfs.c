@@ -4505,9 +4505,9 @@ ntfs_fsstat(TSK_FS_INFO * fs, FILE * hFile)
         "First Cluster of MFT Mirror: %"
         PRIu64 "\n", tsk_getu64(fs->endian, ntfs->fs->mftm_clust));
     tsk_fprintf(hFile,
-        "Size of MFT Entries: %" PRIu16 " bytes\n", ntfs->mft_rsize_b);
+        "Size of MFT Entries: %" PRIu32 " bytes\n", ntfs->mft_rsize_b);
     tsk_fprintf(hFile,
-        "Size of Index Records: %" PRIu16 " bytes\n", ntfs->idx_rsize_b);
+        "Size of Index Records: %" PRIu32 " bytes\n", ntfs->idx_rsize_b);
     tsk_fprintf(hFile,
         "Range: %" PRIuINUM " - %" PRIuINUM
         "\n", fs->first_inum, fs->last_inum);
@@ -4515,7 +4515,7 @@ ntfs_fsstat(TSK_FS_INFO * fs, FILE * hFile)
     tsk_fprintf(hFile, "\nCONTENT INFORMATION\n");
     tsk_fprintf(hFile, "--------------------------------------------\n");
     tsk_fprintf(hFile, "Sector Size: %" PRIu16 "\n", ntfs->ssize_b);
-    tsk_fprintf(hFile, "Cluster Size: %" PRIu16 "\n", ntfs->csize_b);
+    tsk_fprintf(hFile, "Cluster Size: %" PRIu32 "\n", ntfs->csize_b);
     tsk_fprintf(hFile,
         "Total Cluster Range: %" PRIuDADDR
         " - %" PRIuDADDR "\n", fs->first_block, fs->last_block);
