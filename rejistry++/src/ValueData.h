@@ -95,7 +95,11 @@ namespace Rejistry {
 
         /**
          * Get the data as a string if the underlying registry data type
-         * is compatible: REG_SZ and REG_EXPAND_SZ, decoded as UTF-16LE.
+         * is compatible: REG_SZ, REG_EXPAND_SZ and REG_LINK, decoded as
+         * UTF-16LE. Like every getAs*() decoder, this goes by the low 16
+         * bits of the stored type (getValueType()). A DEVPROP_TYPE_INT32
+         * value (raw type 0xFFFF0006) therefore decodes as text; use
+         * getRawValueType() to tell it apart from a REG_LINK.
          * @returns Data as UTF16 little endian string.
          * @throws 
          */

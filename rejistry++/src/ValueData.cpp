@@ -62,6 +62,7 @@ namespace Rejistry {
         switch(_type) {
         case ValueData::VALTYPE_SZ:
         case ValueData::VALTYPE_EXPAND_SZ:
+        case ValueData::VALTYPE_LINK:
             return _buf->getUTF16String();
         default:
             throw IllegalArgumentException("Cannot get string data for non string type.");
@@ -73,6 +74,7 @@ namespace Rejistry {
         switch(_type) {
         case ValueData::VALTYPE_SZ:
         case ValueData::VALTYPE_EXPAND_SZ:
+        case ValueData::VALTYPE_LINK:
             stringList.push_back(_buf->getUTF16String());
             break;
         case ValueData::VALTYPE_MULTI_SZ:

@@ -412,17 +412,42 @@ namespace Rejistry {
             }
             break;
             case ValueData::VALTYPE_LINK:
-                // The collector reads REG_LINK with getAsString(), so print
-                // what it returns. If it throws, say so on this line and
-                // still dump the raw bytes below, as for the binary types.
+            {
+                // getAsString() decodes REG_LINK as UTF-16, like REG_SZ, and
+                // the collector reads it that way, so print what it returns,
+                // then the raw bytes, which show what the string cannot (an
+                // odd length, embedded NULs). getAsStringList() must return
+                // that one string; a line is printed only when it does not.
+                // If getAsString() throws, say so on this line and still dump
+                // the raw bytes below.
+                std::wstring linkString;
+                bool decoded = false;
                 try {
-                    std::wcout << markInvalidUTF16(data->getAsString()) << std::endl;
-                    break;
+                    linkString = data->getAsString();
+                    decoded = true;
                 }
                 catch (std::exception& ex) {
-                    std::wcout << "getAsString exception: " << ex.what();
+                    std::wcout << "getAsString exception: " << ex.what() << std::endl;
                 }
-                // fall through to the raw dump
+                if (decoded) {
+                    std::wcout << markInvalidUTF16(linkString) << std::endl;
+                }
+                printRawDataDump(data->getAsRawData(), prefix);
+                if (decoded) {
+                    try {
+                        std::vector<std::wstring> linkList = data->getAsStringList();
+                        if (linkList.size() != 1 || linkList[0] != linkString) {
+                            WcoutFormatGuard guard;
+                            std::wcout << prefix << "getAsStringList mismatch: " << std::dec
+                                << linkList.size() << std::endl;
+                        }
+                    }
+                    catch (std::exception& ex) {
+                        std::wcout << prefix << "getAsStringList exception: " << ex.what() << std::endl;
+                    }
+                }
+            }
+            break;
             default:
             {
                 std::wcout << std::endl << prefix << "               ";
