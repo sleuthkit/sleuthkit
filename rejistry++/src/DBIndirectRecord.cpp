@@ -36,34 +36,44 @@
 
 namespace Rejistry {
 
-    ByteBuffer::ByteArray DBIndirectRecord::getData(uint32_t length) const {
+    ByteBuffer::ByteArray DBIndirectRecord::getData(uint32_t length, uint32_t maxSegments) const {
+        uint32_t inCell = 0;
+        if (entriesInCell(OFFSET_LIST_OFFSET, LIST_ENTRY_SIZE, inCell) && inCell > 0) {
+            maxSegments = std::min(maxSegments, inCell);
+        }
+
+        // Each segment is a cell of its own, so a value can't be larger than
+        // the hive, even when a damaged list names the same segment many times.
+        const uint64_t segmentSize = DB_DATA_SIZE;
+        uint64_t limit = std::min<uint64_t>(length, maxSegments * segmentSize);
+        limit = std::min<uint64_t>(limit, _buf->size());
+
         std::vector<uint8_t> data;
+        data.reserve((size_t)limit);
 
-        uint32_t count = 0;
-        
-        while (length > 0) {
-            uint32_t size = std::min(DB_DATA_SIZE, length);
-            uint32_t offset = getDWord(OFFSET_LIST_OFFSET + (count * 4));
-            offset += REGFHeader::FIRST_HBIN_OFFSET;
-            auto c = std::make_unique< Cell >(_buf, offset);
+        for (uint32_t index = 0; index < maxSegments && data.size() < limit; ++index) {
+            const uint32_t size = (uint32_t)std::min<uint64_t>(segmentSize, limit - data.size());
 
-            if (c.get() == NULL) {
-                throw RegistryParseException("Failed to create Cell.");
+            std::vector<uint8_t> segment;
+            try {
+                uint32_t offset = getDWord(OFFSET_LIST_OFFSET + (index * LIST_ENTRY_SIZE));
+                segment = Cell(_buf, REGFHeader::FIRST_HBIN_OFFSET + offset).getDataPrefix(size);
             }
-
-            std::vector<uint8_t> cellData = c->getData();
-            if (cellData.size() < size) {
-                // Malformed hive: this segment holds less than expected. Keep what
-                // it has and stop, since later segments would land at the wrong offsets.
-                data.insert(data.end(), cellData.begin(), cellData.end());
+            catch (RegistryParseException&) {
+                if (data.empty()) {
+                    throw;
+                }
                 break;
             }
-            data.insert(data.end(), cellData.begin(), cellData.begin() + size);
 
-            length -= size;
-            count += 1;
+            data.insert(data.end(), segment.begin(), segment.end());
+            if (segment.size() < size) {
+                // The data of the segments after a short one would land at the
+                // wrong offsets.
+                break;
+            }
         }
-        
+
         return data;
     }
 

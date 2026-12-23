@@ -26,7 +26,7 @@
  *
  */
 
-#include<memory>
+#include <memory>
 
 // Local includes
 #include "DBRecord.h"
@@ -51,8 +51,15 @@ namespace Rejistry {
             throw RegistryParseException("Failed to create Cell for DBRecord.");
         }
 
+        // A db value always has segments, so a count of 0 is damage; the
+        // number of segments that length needs is then the bound.
+        uint32_t segments = getWord(SEGMENT_COUNT_OFFSET);
+        if (segments == 0) {
+            segments = length / DBIndirectRecord::DB_DATA_SIZE + 1;
+        }
+
         auto dbi = c->getDBIndirectRecord();
-        return dbi->getData(length);
+        return dbi->getData(length, segments);
     }
 
 };

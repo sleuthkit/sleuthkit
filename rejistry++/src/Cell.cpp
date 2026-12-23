@@ -25,6 +25,8 @@
  * \file Cell.cpp
  *
  */
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 
@@ -49,11 +51,20 @@ namespace Rejistry {
     }
 
     std::vector<uint8_t> Cell::getData() const {
+        return getDataPrefix(UINT32_MAX);
+    }
+
+    std::vector<uint8_t> Cell::getDataPrefix(uint32_t maxLength) const {
         uint32_t len = getLength();
         if (len < DATA_OFFSET) {
             throw RegistryParseException("Cell length too small.");
         }
-        return _buf->getData(getAbsoluteOffset(DATA_OFFSET), len - DATA_OFFSET);
+        uint32_t dataLength = len - DATA_OFFSET;
+        uint32_t dataOffset = getAbsoluteOffset(DATA_OFFSET);
+        if (!_buf->hasData(dataOffset, dataLength)) {
+            throw RegistryParseException("Requested data extends past the end of the buffer.");
+        }
+        return _buf->getData(dataOffset, std::min(maxLength, dataLength));
     }
 
     std::string Cell::getDataSignature() const {
