@@ -53,9 +53,17 @@ namespace Rejistry {
         
         /**
          * Get the name of this value.
-         * @returns ASCII key name
+         * @returns The value's name; "" for the key's default value, which
+         * has no name (regedit shows it as VKRecord::DEFAULT_VALUE_NAME).
          */
         std::wstring getName() const;
+
+        /**
+         * @returns false for the key's default value, which has no name and
+         * is looked up by "" (RegistryKey::getValue); true otherwise,
+         * including for a value literally named "(Default)".
+         */
+        bool hasName() const;
 
         /**
          * Get the type of this value.

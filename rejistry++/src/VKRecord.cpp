@@ -137,7 +137,7 @@ namespace Rejistry {
 
     std::wstring VKRecord::getName() const {
         if (! hasName()) {
-            return VKRecord::DEFAULT_VALUE_NAME;
+            return std::wstring();
         }
 
         uint32_t nameLength = getWord(NAME_LENGTH_OFFSET);

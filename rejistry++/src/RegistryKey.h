@@ -111,8 +111,9 @@ namespace Rejistry {
         size_t getValueListSize() const;
 
         /**
-         * Get the value for the given name.
-         * @param name ASCII name of the value to retrieve.
+         * Get the value for the given name. Use "" for the key's default
+         * (unnamed) value; "(Default)" finds only a value literally named so.
+         * @param name Name of the value to retrieve, or "" for the default value.
          * @returns Pointer to the value.
          * @throws NoSuchElementException if the key has no value of that
          * name.
