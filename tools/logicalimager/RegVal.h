@@ -53,7 +53,10 @@ public:
     unsigned _int64 getDWORD64() const { return m_dwData64; }
     std::wstring getString() const { return m_wsData; }
     long getBinary(std::vector<unsigned char *>& vBytes) const;
-    const unsigned char *getBinary() const { return &m_vBytes[0]; };
+    // Returns nullptr when there are no bytes. getBinaryLen() is the number of bytes
+    // returned, which can differ from getValLen() (the declared length) either way.
+    const unsigned char *getBinary() const { return m_vBytes.empty() ? nullptr : m_vBytes.data(); };
+    size_t getBinaryLen() const { return m_vBytes.size(); };
     std::vector<std::wstring> getMultiString() const { return m_vMultiString; };
 
     bool isString() { return (m_valType == REG_SZ) || (m_valType == REG_EXPAND_SZ); }

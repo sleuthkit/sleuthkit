@@ -26,11 +26,37 @@
  *
  */
 
+#include <algorithm>
+
 // Local includes
 #include "ValueData.h"
 #include "RejistryException.h"
 
 namespace Rejistry {
+
+    namespace {
+        /**
+         * Decodes the first width bytes (4 or 8) of the data as a number.
+         * Bytes the data lacks count as 0: a short value keeps the bytes it
+         * has, as the low-order bytes of a little-endian number or the
+         * high-order bytes of a big-endian one.
+         */
+        uint64_t decodeNumber(const RegistryByteBuffer& buf, const uint32_t width, const bool bigEndian) {
+            const uint32_t n = std::min(buf.size(), width);
+            const ByteBuffer::ByteArray bytes = n ? buf.getData(0, n) : ByteBuffer::ByteArray();
+            uint64_t result = 0;
+            for (uint32_t i = 0; i < width; i++) {
+                const uint64_t b = i < n ? bytes[i] : 0;
+                if (bigEndian) {
+                    result = (result << 8) | b;
+                }
+                else {
+                    result |= b << (8 * i);
+                }
+            }
+            return result;
+        }
+    }
 
     std::wstring ValueData::getAsString() const {
         switch(_type) {
@@ -66,13 +92,24 @@ namespace Rejistry {
     uint64_t ValueData::getAsNumber() const {
         switch(_type) {
         case ValueData::VALTYPE_DWORD:
-            return _buf->getDWord(0);
+            return decodeNumber(*_buf, 4, false);
         case ValueData::VALTYPE_QWORD:
-        case ValueData::VALTYPE_FILETIME :
-            return _buf->getQWord(0);
+            return decodeNumber(*_buf, 8, false);
+        case ValueData::VALTYPE_FILETIME:
+            // Fewer than 8 bytes is not a time. Return 0, "no time", rather
+            // than a bogus date made of a fragment.
+            if (_buf->size() < 8) {
+                return 0;
+            }
+            return decodeNumber(*_buf, 8, false);
         case ValueData::VALTYPE_BIG_ENDIAN:
-            // TODO: convert to big endian.
-            return _buf->getDWord(0);
+            if (_rawType == static_cast<uint32_t>(ValueData::VALTYPE_BIG_ENDIAN)) {
+                // A genuine REG_DWORD_BIG_ENDIAN (type exactly 5).
+                return decodeNumber(*_buf, 4, true);
+            }
+            // Another type whose low 16 bits are 5, e.g. DEVPROP_TYPE_UINT16
+            // (0xFFFF0005): little-endian.
+            return decodeNumber(*_buf, 4, false);
         default:
             throw IllegalArgumentException("Cannot get string data for non string type.");
         }

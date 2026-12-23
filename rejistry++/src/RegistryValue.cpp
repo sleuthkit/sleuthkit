@@ -45,6 +45,10 @@ namespace Rejistry {
         return _vk->getValueType();
     }
 
+    uint32_t RegistryValue::getRawValueType() const {
+        return _vk->getRawValueType();
+    }
+
     ValueData::ValueDataUniqPtr RegistryValue::getValue() const {
         return _vk->getValue();
     }
