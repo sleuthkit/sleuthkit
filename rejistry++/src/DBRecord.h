@@ -49,14 +49,18 @@ namespace Rejistry {
         virtual ~DBRecord() {}
 
         /**
-         * Fetches 'length' data from the blocks pointed to by this DBRecord
-         * @param length The number of bytes to attempt to parse.
-         * @returns The bytes parsed from the blocks.
+         * Fetches the data of the segments this record points to, reading no
+         * more segments than the record's own count. The result can be
+         * shorter than length; see DBIndirectRecord::getData().
+         * @param length The number of bytes to read.
+         * @returns The bytes read.
+         * @throws RegistryParseException
          */
         ByteBuffer::ByteArray getData(uint32_t length) const;
 
     private:
         static const std::string MAGIC;
+        static const uint16_t SEGMENT_COUNT_OFFSET = 0x02;
         static const uint16_t INDIRECT_BLOCK_OFFSET_OFFSET = 0x04;
 
         DBRecord() {};

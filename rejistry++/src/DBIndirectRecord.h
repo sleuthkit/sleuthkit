@@ -48,17 +48,25 @@ namespace Rejistry {
         
         virtual ~DBIndirectRecord() {}
 
+        /** The most data bytes one segment holds. */
+        static const uint32_t DB_DATA_SIZE = 0x3FD8;
+
         /**
-         * Fetches 'length' data from the blocks pointed to by this
-         * indirect block.
-         * @param length The number of bytes to attempt to parse.
-         * @returns The bytes parsed from the blocks.
+         * Fetches the data of the segments this indirect block lists. The
+         * result is shorter than length when the segments hold less: reading
+         * stops at a segment that is too short or, after the first, whose cell
+         * can't be read, and the data before it is kept.
+         * @param length The number of bytes to read.
+         * @param maxSegments The most segments to read. No more are read than
+         * the list's own cell holds.
+         * @returns The bytes read, never more than length or the hive's size.
+         * @throws RegistryParseException if the first segment can't be read.
          */
-        ByteBuffer::ByteArray getData(uint32_t length) const;
+        ByteBuffer::ByteArray getData(uint32_t length, uint32_t maxSegments) const;
 
     private:
         static const uint16_t OFFSET_LIST_OFFSET = 0x00;
-        static const uint32_t DB_DATA_SIZE = 0x3FD8;
+        static const uint32_t LIST_ENTRY_SIZE = 0x4;
 
         DBIndirectRecord() {};
         DBIndirectRecord(const DBIndirectRecord &);

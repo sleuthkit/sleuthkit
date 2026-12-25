@@ -92,6 +92,9 @@ namespace Rejistry {
                 }
                 continue;
             }
+            if (canSkip && VKRecord::isNotNamed(*_buf, getRecordOffset(index), name)) {
+                continue;
+            }
             try {
                 VKRecord::VKRecordUniqPtr valueRecord = getValueAt(index);
                 if ((!valueRecord->hasName() && name == VKRecord::DEFAULT_VALUE_NAME) ||
@@ -121,6 +124,11 @@ namespace Rejistry {
         throw NoSuchElementException("Failed to find value.");
     }
 
+    uint32_t ValueListRecord::getRecordOffset(uint32_t index) const {
+        uint32_t cellOffset = REGFHeader::FIRST_HBIN_OFFSET + getDWord(VALUE_LIST_OFFSET + (0x4 * index));
+        return cellOffset + 0x4;
+    }
+
     VKRecord::VKRecordUniqPtr ValueListRecord::getValueAt(uint32_t index) const {
         uint32_t offset = getDWord(VALUE_LIST_OFFSET + (0x4 * index));
         offset += REGFHeader::FIRST_HBIN_OFFSET;
@@ -142,8 +150,7 @@ namespace Rejistry {
         if (!_buf->hasData(_offset + relativeOffset, 4)) {
             return false;
         }
-        uint32_t cellOffset = REGFHeader::FIRST_HBIN_OFFSET + getDWord(relativeOffset);
-        return _buf->hasSignature(cellOffset + 0x4, "vk");
+        return _buf->hasSignature(getRecordOffset(index), "vk");
     }
 
     // Only entries inside the list's own cell are read, which also bounds a

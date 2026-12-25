@@ -33,6 +33,7 @@
 #include <string>
 #include <list>
 #include <set>
+#include <vector>
 
 // Local includes
 #include "Record.h"
@@ -87,11 +88,38 @@ namespace Rejistry {
         virtual std::unique_ptr<NKRecord> findSubkey(const std::wstring& name) const;
 
         /**
-         * findSubkey() as one step of a lookup that may pass through nested
-         * ri lists. searchedLists holds the cells of the sub-lists the lookup
-         * has already entered; only RIRecord uses it.
+         * One read of an ri list and of the lists under it. It bounds what a
+         * damaged list can cost: in a well-formed hive every list entry and
+         * every key record under one key has a place of its own, so a read
+         * never uses more bytes than the hive has. Sub-lists that repeat or
+         * overlap run out instead of multiplying.
          */
-        virtual std::unique_ptr<NKRecord> findSubkeyInLookup(const std::wstring& name, std::set<uint32_t>& searchedLists) const;
+        struct ListWalk {
+            explicit ListWalk(uint32_t hiveSize) : bytesLeft(hiveSize) {}
+
+            /**
+             * Takes bytes from what is left.
+             * @returns false if there are not that many; none are left then.
+             */
+            bool use(uint64_t bytes);
+
+            uint64_t bytesLeft;
+            bool exhausted = false;
+            std::vector<uint32_t> riPath;       // record offsets of the ri lists being read, outermost first
+            std::set<uint32_t> searchedLists;   // cells of the sub-lists a lookup has entered
+        };
+
+        /**
+         * findSubkey() as one step of a lookup that may pass through nested
+         * ri lists. Only RIRecord uses walk.
+         */
+        virtual std::unique_ptr<NKRecord> findSubkeyInLookup(const std::wstring& name, ListWalk& walk) const;
+
+        /**
+         * @returns The bytes this list's entries take up in the hive, at 4
+         * bytes each: no more than its cell holds.
+         */
+        uint64_t getEntryBytes() const;
 
         /**
          * Tell the list how many subkeys the key that owns it says it has. A
@@ -113,6 +141,7 @@ namespace Rejistry {
 
     private:
         static const uint16_t LIST_LENGTH_OFFSET = 0x02;
+        static const uint16_t FIRST_ENTRY_OFFSET = 0x04;
 
     protected:
         /**

@@ -45,6 +45,8 @@ namespace Rejistry {
         RegistryByteBuffer(std::unique_ptr<ByteBuffer> buffer);
         virtual ~RegistryByteBuffer();
 
+        uint8_t getByte(const uint32_t offset) const;
+
         uint16_t getWord(const uint32_t offset) const;
 
         uint32_t getDWord(const uint32_t offset) const;

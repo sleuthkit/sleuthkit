@@ -28,7 +28,6 @@
 #include <algorithm>
 #include <exception>
 #include <memory>
-#include <vector>
 
 // Local includes
 #include "RIRecord.h"
@@ -65,8 +64,15 @@ namespace Rejistry {
     }
 
     NKRecord::NKRecordUniqPtr RIRecord::findSubkey(const std::wstring& name) const {
-        std::set<uint32_t> searchedLists;
-        return findSubkeyInLookup(name, searchedLists);
+        ListWalk walk(_buf->size());
+        return findSubkeyInLookup(name, walk);
+    }
+
+    RIRecord::ListOnPath::ListOnPath(ListWalk& walk, uint32_t listOffset) : _path(walk.riPath) {
+        if (_path.size() >= MAX_NESTING) {
+            throw RegistryParseException("Subkey index lists are nested too deeply.");
+        }
+        _path.push_back(listOffset);
     }
 
     // Search the sub-lists in order, reading each only until a match. The
@@ -78,18 +84,23 @@ namespace Rejistry {
     // A sub-list that can't be read, or that holds an unusable entry which
     // may be the key, doesn't end the search: the key may be in a later
     // sub-list. If none has it, that sub-list's error is thrown.
-    NKRecord::NKRecordUniqPtr RIRecord::findSubkeyInLookup(const std::wstring& name, std::set<uint32_t>& searchedLists) const {
+    NKRecord::NKRecordUniqPtr RIRecord::findSubkeyInLookup(const std::wstring& name, ListWalk& walk) const {
+        ListOnPath onPath(walk, _offset);
         bool canSkip = false;
         bool pastCell = false;
         std::exception_ptr mayBeIt;
         uint16_t length = getReadableLength(canSkip, pastCell);
-        for (uint16_t index = 0; index < length; ++index) {
+        for (uint16_t index = 0; index < length && !walk.exhausted; ++index) {
             try {
                 uint32_t cellOffset = getSubkeyListCellOffset(index);
-                if (!searchedLists.insert(cellOffset).second) {
+                if (!walk.searchedLists.insert(cellOffset).second) {
                     continue;
                 }
-                NKRecord::NKRecordUniqPtr nk = getSubkeyListAt(index)->findSubkeyInLookup(name, searchedLists);
+                SubkeyListRecord::SubkeyListRecordPtr list = getSubkeyListAt(index);
+                if (!walk.use(list->getEntryBytes())) {
+                    throw RegistryParseException("Subkey index list leads to more entries than the hive can hold.");
+                }
+                NKRecord::NKRecordUniqPtr nk = list->findSubkeyInLookup(name, walk);
                 if (nk) {
                     return nk;
                 }
@@ -114,8 +125,8 @@ namespace Rejistry {
     }
 
     NKRecord::NKRecordUniqPtrList RIRecord::getSubkeys() const {
-        std::vector<uint32_t> activePath(1, _offset);
-        return getSubkeysOnPath(activePath);
+        ListWalk walk(_buf->size());
+        return getSubkeysInWalk(walk);
     }
 
     // An ri list whose sub-list is an ri list still being read further up
@@ -123,27 +134,28 @@ namespace Rejistry {
     // list that lists itself, or two that list each other. That sub-list is
     // unusable. A sub-list listed twice without such a loop is still read
     // twice.
-    NKRecord::NKRecordUniqPtrList RIRecord::getSubkeysOfList(const SubkeyListRecord& list, std::vector<uint32_t>& activePath) const {
+    NKRecord::NKRecordUniqPtrList RIRecord::getSubkeysOfList(const SubkeyListRecord& list, ListWalk& walk) const {
         const RIRecord* ri = dynamic_cast<const RIRecord*>(&list);
-        if (ri == nullptr) {
-            return list.getSubkeys();
-        }
-        if (std::find(activePath.begin(), activePath.end(), ri->_offset) != activePath.end()) {
+        if (ri != nullptr && std::find(walk.riPath.begin(), walk.riPath.end(), ri->_offset) != walk.riPath.end()) {
             throw RegistryParseException("Subkey index list leads back into itself.");
         }
-        activePath.push_back(ri->_offset);
-        try {
-            NKRecord::NKRecordUniqPtrList subkeys = ri->getSubkeysOnPath(activePath);
-            activePath.pop_back();
-            return subkeys;
+        if (!walk.use(list.getEntryBytes())) {
+            throw RegistryParseException("Subkey index list leads to more entries than the hive can hold.");
         }
-        catch (...) {
-            activePath.pop_back();
-            throw;
+        if (ri != nullptr) {
+            return ri->getSubkeysInWalk(walk);
         }
+
+        // The smallest cell that holds a key record: the cell's 4-byte size
+        // and the record's 0x4C bytes before the name.
+        static const uint64_t MIN_NK_CELL_SIZE = 0x50;
+        NKRecord::NKRecordUniqPtrList subkeys = list.getSubkeys();
+        walk.use(subkeys.size() * MIN_NK_CELL_SIZE);
+        return subkeys;
     }
 
-    NKRecord::NKRecordUniqPtrList RIRecord::getSubkeysOnPath(std::vector<uint32_t>& activePath) const {
+    NKRecord::NKRecordUniqPtrList RIRecord::getSubkeysInWalk(ListWalk& walk) const {
+        ListOnPath onPath(walk, _offset);
         NKRecord::NKRecordUniqPtrList finalNKRecordList;
         bool canSkip = false;
         bool pastCell = false;
@@ -156,16 +168,16 @@ namespace Rejistry {
                 subkeyLists.push_back(getSubkeyListAt(index));
             }
             for (const auto& subkeyList : subkeyLists) {
-                for (auto& nk : getSubkeysOfList(*subkeyList, activePath)) {
+                for (auto& nk : getSubkeysOfList(*subkeyList, walk)) {
                     finalNKRecordList.push_back(std::move(nk));
                 }
             }
             return finalNKRecordList;
         }
 
-        for (uint16_t index = 0; index < length; ++index) {
+        for (uint16_t index = 0; index < length && !walk.exhausted; ++index) {
             try {
-                for (auto& nk : getSubkeysOfList(*getSubkeyListAt(index), activePath)) {
+                for (auto& nk : getSubkeysOfList(*getSubkeyListAt(index), walk)) {
                     finalNKRecordList.push_back(std::move(nk));
                 }
             }

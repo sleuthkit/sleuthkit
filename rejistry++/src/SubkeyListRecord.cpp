@@ -54,8 +54,28 @@ namespace Rejistry {
         return nullptr;
     }
 
-    NKRecord::NKRecordUniqPtr SubkeyListRecord::findSubkeyInLookup(const std::wstring& name, std::set<uint32_t>&) const {
+    NKRecord::NKRecordUniqPtr SubkeyListRecord::findSubkeyInLookup(const std::wstring& name, ListWalk&) const {
         return findSubkey(name);
+    }
+
+    bool SubkeyListRecord::ListWalk::use(uint64_t bytes) {
+        if (bytes > bytesLeft) {
+            bytesLeft = 0;
+            exhausted = true;
+            return false;
+        }
+        bytesLeft -= bytes;
+        return true;
+    }
+
+    uint64_t SubkeyListRecord::getEntryBytes() const {
+        static const uint32_t MIN_ENTRY_SIZE = 0x4;
+        uint32_t entries = getListLength();
+        uint32_t inCell = 0;
+        if (entriesInCell(FIRST_ENTRY_OFFSET, MIN_ENTRY_SIZE, inCell) && inCell < entries) {
+            entries = inCell;
+        }
+        return (uint64_t)entries * MIN_ENTRY_SIZE;
     }
 
     bool SubkeyListRecord::nameMatches(const NKRecord& nk, const std::wstring& name) {

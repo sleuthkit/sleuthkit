@@ -78,6 +78,20 @@ namespace Rejistry {
          * names without a NUL compare exactly as _wcsicmp compares them.
          */
         static bool namesMatch(const std::wstring& a, const std::wstring& b);
+
+        /**
+         * Is the name stored in the hive certain not to match the given
+         * name? Compares it where it lies, so a lookup needn't build a
+         * record and a string for every name it passes.
+         * @param offset Where the stored name starts in buf.
+         * @param length Its length in bytes.
+         * @param ascii Is it stored one byte per character, not as UTF-16?
+         * @returns true only if namesMatch() would not match the two names.
+         * false decides nothing: the names may match, or may need
+         * namesMatch() to tell them apart, or the stored name can't be read.
+         */
+        static bool storedNameDiffers(const RegistryByteBuffer& buf, uint32_t offset, uint32_t length, bool ascii,
+            const std::wstring& name);
     };
 
 };
