@@ -135,6 +135,16 @@ namespace Rejistry {
         return _buf->hasData(_offset + NAME_OFFSET_OFFSET, nameLength);
     }
 
+    bool VKRecord::isNotNamed(const RegistryByteBuffer& buf, uint32_t recordOffset, const std::wstring& name) {
+        uint32_t nameLength = buf.getWord(recordOffset + NAME_LENGTH_OFFSET);
+        bool ascii = (buf.getWord(recordOffset + NAME_FLAGS_OFFSET) & 0x1) == 0x1;
+        if ((ascii ? nameLength : nameLength / 2) > MAX_NAME_LENGTH) {
+            return false;       // getName throws
+        }
+        // A length of zero, the default value, is never ruled out.
+        return storedNameDiffers(buf, recordOffset + NAME_OFFSET_OFFSET, nameLength, ascii, name);
+    }
+
     ValueData::VALUE_TYPES VKRecord::getValueType() const {
         return (ValueData::VALUE_TYPES)(getDWord(VALUE_TYPE_OFFSET) & 0x0000FFFF);
     }

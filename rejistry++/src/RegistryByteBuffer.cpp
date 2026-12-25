@@ -56,6 +56,13 @@ namespace Rejistry {
     /**
     * @returns 0 if offset is too large.
     */
+    uint8_t RegistryByteBuffer::getByte(const uint32_t offset) const {
+        return _byteBuffer->get(offset);
+    }
+
+    /**
+    * @returns 0 if offset is too large.
+    */
     uint16_t RegistryByteBuffer::getWord(const uint32_t offset) const {
         return _byteBuffer->getShort(offset) & 0xFFFF;
     }
