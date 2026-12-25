@@ -71,6 +71,11 @@ ffs_group_load(FFS_INFO * ffs, FFS_GRPNUM_T grp_num)
     if (ffs->grp_addr != addr) {
         ffs_cgd *cg;
         ssize_t cnt;
+        int64_t iused_off, free_off, inode_num, frag_num;
+        /* Invalidate the cached group key first: if the read or the
+         * sanity check below fails, grp_buf holds partial or rejected
+         * data and must not be matched by a later call. */
+        ffs->grp_addr = (TSK_DADDR_T) -1;
         cnt = tsk_fs_read_block(fs, addr, ffs->grp_buf, ffs->ffsbsize_b);
         if (cnt != ffs->ffsbsize_b) {
             if (cnt >= 0) {
@@ -81,19 +86,30 @@ ffs_group_load(FFS_INFO * ffs, FFS_GRPNUM_T grp_num)
                 " at %" PRIuDADDR, grp_num, addr);
             return 1;
         }
-        ffs->grp_addr = addr;
 
-        /* Perform a sanity check on the data to make sure offsets are in range */
+        /* Perform a sanity check on the data to make sure that the inode and
+         * fragment bitmaps lie completely inside the group buffer. Callers
+         * index them with values up to the per-group counts of the super
+         * block, so checking only where a bitmap starts is not enough. */
         cg = (ffs_cgd *) ffs->grp_buf;
-        if ((tsk_gets32(fs->endian, cg->cg_iusedoff) > (int)ffs->ffsbsize_b)
-            || (tsk_gets32(fs->endian, cg->cg_freeoff) > (int)ffs->ffsbsize_b)) {
+        iused_off = tsk_gets32(fs->endian, cg->cg_iusedoff);
+        free_off = tsk_gets32(fs->endian, cg->cg_freeoff);
+        inode_num = tsk_gets32(fs->endian, ffs->fs.sb1->cg_inode_num);
+        frag_num = tsk_gets32(fs->endian, ffs->fs.sb1->cg_frag_num);
+        if ((iused_off < 0) || (free_off < 0)
+            || (inode_num < 0) || (frag_num < 0)
+            || (iused_off + (inode_num + NBBY - 1) / NBBY >
+                (int64_t) ffs->ffsbsize_b)
+            || (free_off + (frag_num + NBBY - 1) / NBBY >
+                (int64_t) ffs->ffsbsize_b)) {
             tsk_error_reset();
             tsk_error_set_errno(TSK_ERR_FS_CORRUPT);
             tsk_error_set_errstr2("ffs_group_load: Group %" PRI_FFSGRP
-                " descriptor offsets too large at %" PRIuDADDR, grp_num,
+                " descriptor offsets out of range at %" PRIuDADDR, grp_num,
                 addr);
             return 1;
         }
+        ffs->grp_addr = addr;
     }
 
     ffs->grp_num = grp_num;
@@ -1826,13 +1842,19 @@ ffs_istat(TSK_FS_INFO * fs, TSK_FS_ISTAT_FLAG_ENUM istat_flags, FILE * hFile, TS
                     size = 0;
                 }
 
-                for (; (uintptr_t) ea < end;
-                    ea =
-                    (ffs_extattr *) ((uintptr_t) ea +
-                        tsk_getu32(fs->endian, ea->reclen))) {
+                while ((uintptr_t) ea < end) {
+                    uint32_t reclen;
+                    if ((uintptr_t)ea + sizeof(ffs_extattr) > end)
+                        break;
+                    reclen = tsk_getu32(fs->endian, ea->reclen);
+                    if (reclen == 0)
+                        break;
+                    if ((uintptr_t)ea + 7 + ea->nlen > end)
+                        break;
                     memcpy(name, ea->name, ea->nlen);
                     name[ea->nlen] = '\0';
                     tsk_fprintf(hFile, "%s\n", name);
+                    ea = (ffs_extattr *) ((uintptr_t) ea + reclen);
                 }
             }
             if ((tsk_getu64(fs->endian, in->di_extb[1]) >= fs->first_block)
@@ -1864,13 +1886,19 @@ ffs_istat(TSK_FS_INFO * fs, TSK_FS_ISTAT_FLAG_ENUM istat_flags, FILE * hFile, TS
                 else
                     end = (uintptr_t) ea + size;
 
-                for (; (uintptr_t) ea < end;
-                    ea =
-                    (ffs_extattr *) ((uintptr_t) ea +
-                        tsk_getu32(fs->endian, ea->reclen))) {
+                while ((uintptr_t) ea < end) {
+                    uint32_t reclen;
+                    if ((uintptr_t)ea + sizeof(ffs_extattr) > end)
+                        break;
+                    reclen = tsk_getu32(fs->endian, ea->reclen);
+                    if (reclen == 0)
+                        break;
+                    if ((uintptr_t)ea + 7 + ea->nlen > end)
+                        break;
                     memcpy(name, ea->name, ea->nlen);
                     name[ea->nlen] = '\0';
                     tsk_fprintf(hFile, "%s\n", name);
+                    ea = (ffs_extattr *) ((uintptr_t) ea + reclen);
                 }
             }
             free(blk_buf);
