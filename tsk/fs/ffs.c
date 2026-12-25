@@ -72,6 +72,7 @@ ffs_group_load(FFS_INFO * ffs, FFS_GRPNUM_T grp_num)
     if (ffs->grp_addr != addr) {
         ffs_cgd *cg;
         ssize_t cnt;
+        int64_t iused_off, free_off, inode_num, frag_num;
         /* Invalidate the cached group key first: if the read or the
          * sanity check below fails, grp_buf holds partial or rejected
          * data and must not be matched by a later call. */
@@ -87,16 +88,25 @@ ffs_group_load(FFS_INFO * ffs, FFS_GRPNUM_T grp_num)
             return 1;
         }
 
-        /* Perform a sanity check on the data to make sure offsets are in range */
+        /* Perform a sanity check on the data to make sure that the inode and
+         * fragment bitmaps lie completely inside the group buffer. Callers
+         * index them with values up to the per-group counts of the super
+         * block, so checking only where a bitmap starts is not enough. */
         cg = (ffs_cgd *) ffs->grp_buf;
-        if ((tsk_gets32(fs->endian, cg->cg_iusedoff) < 0)
-            || (tsk_gets32(fs->endian, cg->cg_iusedoff) > (int)ffs->ffsbsize_b)
-            || (tsk_gets32(fs->endian, cg->cg_freeoff) < 0)
-            || (tsk_gets32(fs->endian, cg->cg_freeoff) > (int)ffs->ffsbsize_b)) {
+        iused_off = tsk_gets32(fs->endian, cg->cg_iusedoff);
+        free_off = tsk_gets32(fs->endian, cg->cg_freeoff);
+        inode_num = tsk_gets32(fs->endian, ffs->fs.sb1->cg_inode_num);
+        frag_num = tsk_gets32(fs->endian, ffs->fs.sb1->cg_frag_num);
+        if ((iused_off < 0) || (free_off < 0)
+            || (inode_num < 0) || (frag_num < 0)
+            || (iused_off + (inode_num + NBBY - 1) / NBBY >
+                (int64_t) ffs->ffsbsize_b)
+            || (free_off + (frag_num + NBBY - 1) / NBBY >
+                (int64_t) ffs->ffsbsize_b)) {
             tsk_error_reset();
             tsk_error_set_errno(TSK_ERR_FS_CORRUPT);
             tsk_error_set_errstr2("ffs_group_load: Group %" PRI_FFSGRP
-                " descriptor offsets too large at %" PRIuDADDR, grp_num,
+                " descriptor offsets out of range at %" PRIuDADDR, grp_num,
                 addr);
             return 1;
         }
