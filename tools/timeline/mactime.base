@@ -64,7 +64,7 @@ mactime [-b body_file] [-p password_file] [-g group_file] [-i day|hour idx_file]
 		-d: Output in comma delimited format
 		-h: Display a header with session information
 		-i [day | hour] file: Specifies the index file with a summary of results
-		-y: Dates are displayed in ISO 8601 format
+		-y: Dates are displayed in ISO 8601 format (UTC)
 		-m: Dates have month as number instead of word (does not work with -y)
 		-z: Specify the timezone the data came from (in the local system format) (does not work with -y)
 		-g: Specifies the group file location, else GIDs are used
@@ -283,16 +283,29 @@ if (defined $ARGV[0]) {
         $t_in  = $ARGV[0];
         $t_out = 0;
     }
-    $in_seconds = parse_isodate($t_in);
-    die "Invalid Date: $t_in\n" if ($in_seconds < 0);
+    # With -y the timestamps are printed in UTC, so the range has to be read
+    # as UTC too, otherwise both boundaries shift by the offset of the local
+    # time zone and entries at the edges are dropped or added (issue #2712).
+    # parse_isodate() keeps using mktime(), so out of range dates normalize
+    # the same way as before.
+    my $in_sec;
+    my $out_sec;
+    {
+        local $ENV{TZ} = "UTC0" if $iso8601;
+        tzset();
+        $in_sec  = parse_isodate($t_in);
+        $out_sec = $t_out ? parse_isodate($t_out) : 0;
+    }
 
-    if ($t_out) {
-        $out_seconds = parse_isodate($t_out);
-        die "Invalid Date: $t_out\n" if ($out_seconds < 0);
-    }
-    else {
-        $out_seconds = 0;
-    }
+    # Back to the caller's zone (unset, or the one from -z), which is what the
+    # rest of the program uses, in particular the non -y output below.
+    tzset();
+
+    die "Invalid Date: $t_in\n" if ($in_sec < 0);
+    die "Invalid Date: $t_out\n" if ($t_out && $out_sec < 0);
+
+    $in_seconds  = $in_sec;
+    $out_seconds = $out_sec;
 }
 else {
     $in_seconds  = 0;
