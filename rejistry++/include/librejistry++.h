@@ -34,5 +34,6 @@
 #include "../src/RegistryKey.h"
 #include "../src/RegistryValue.h"
 #include "../src/RejistryException.h"
+#include "../src/TransactionLogs.h"
 
 #endif
