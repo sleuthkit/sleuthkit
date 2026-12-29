@@ -79,6 +79,14 @@ namespace Rejistry {
         bool hasReadableName() const;
 
         /**
+         * Is the value record at recordOffset in buf certain not to have the
+         * given name? Reads only its name (see Record::storedNameDiffers).
+         * @returns true only if getName() would succeed and give a name that
+         * a lookup doesn't match with this one.
+         */
+        static bool isNotNamed(const RegistryByteBuffer& buf, uint32_t recordOffset, const std::wstring& name);
+
+        /**
          * Get the type of the value stored by this VKRecord.
          * @returns The type of the value.
          * @throws RegistryParseException.

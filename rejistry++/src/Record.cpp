@@ -63,6 +63,36 @@ namespace Rejistry {
         }
     }
 
+    // Only a different length, or two ASCII characters that differ by more
+    // than case, is taken as a difference. namesMatch folds other characters
+    // as the process's locale does, and getUTF16String has its own reading of
+    // an odd length, a lone NUL and unpaired surrogates (which it replaces
+    // one for one with U+FFFD), so none of those decides anything here.
+    bool Record::storedNameDiffers(const RegistryByteBuffer& buf, uint32_t offset, uint32_t length, bool ascii,
+        const std::wstring& name) {
+        if (length == 0 || !buf.hasData(offset, length)) {
+            return false;
+        }
+        if (!ascii && (length % 2 != 0 || (length == 2 && buf.getWord(offset) == 0))) {
+            return false;
+        }
+        uint32_t numOfChars = ascii ? length : length / 2;
+        if (numOfChars != name.size()) {
+            return true;
+        }
+        auto foldASCII = [](wchar_t ch) -> wchar_t {
+            return (ch >= L'A' && ch <= L'Z') ? (wchar_t)(ch - L'A' + L'a') : ch;
+        };
+        // From the end: names in one list often start alike.
+        for (uint32_t i = numOfChars; i-- > 0;) {
+            wchar_t stored = ascii ? (wchar_t)buf.getByte(offset + i) : (wchar_t)buf.getWord(offset + i * 2);
+            if (stored < 0x80 && name[i] < 0x80 && foldASCII(stored) != foldASCII(name[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The cell's size field is the 4 bytes before its data; negative means
     // allocated. The size includes the field itself.
     bool Record::entriesInCell(uint32_t firstEntry, uint32_t entrySize, uint32_t& count) const {

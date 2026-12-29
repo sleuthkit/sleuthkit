@@ -51,9 +51,11 @@ namespace Rejistry {
          * Get the subkeys of every sub-list, in order. A sub-list that can't
          * be read, or none of whose entries can be used, is skipped and the
          * other sub-lists are still read. So is a sub-list that is an ri list
-         * already being read, which would lead back into itself. Only entries
-         * inside the list's own cell are read; if the cell's size is
-         * unusable, the list is read as it always was.
+         * already being read, which would lead back into itself, or one
+         * that is nested more than MAX_NESTING deep. The read stops when it has
+         * used more bytes than the hive has (see ListWalk) and keeps what it
+         * read. Only entries inside the list's own cell are read; if the
+         * cell's size is unusable, the list is read as it always was.
          * @throws RegistryParseException if the list has entries but none
          * gives a usable subkey.
          */
@@ -61,11 +63,14 @@ namespace Rejistry {
 
         virtual std::unique_ptr<NKRecord> findSubkey(const std::wstring& name) const override;
 
-        virtual std::unique_ptr<NKRecord> findSubkeyInLookup(const std::wstring& name, std::set<uint32_t>& searchedLists) const override;
+        virtual std::unique_ptr<NKRecord> findSubkeyInLookup(const std::wstring& name, ListWalk& walk) const override;
 
     private:
         static const uint16_t LIST_START_OFFSET = 0x04;
         static const uint16_t LIST_ENTRY_SIZE = 0x04;
+
+        // Windows writes ri lists of lf, lh or li lists, never of ri lists.
+        static const size_t MAX_NESTING = 32;
 
         RIRecord();
         RIRecord(const RIRecord &);
@@ -90,17 +95,33 @@ namespace Rejistry {
         uint32_t getSubkeyListCellOffset(uint16_t index) const;
 
         /**
-         * getSubkeys(), for this list read from inside the ri lists whose
-         * record offsets are in activePath, this list's own included.
+         * Marks an ri list as being read for as long as this object lives.
+         * @throws RegistryParseException if MAX_NESTING lists are already
+         * being read.
          */
-        std::vector<std::unique_ptr<NKRecord>> getSubkeysOnPath(std::vector<uint32_t>& activePath) const;
+        class ListOnPath {
+        public:
+            ListOnPath(ListWalk& walk, uint32_t listOffset);
+            ~ListOnPath() { _path.pop_back(); }
+            ListOnPath(const ListOnPath&) = delete;
+            ListOnPath& operator=(const ListOnPath&) = delete;
+        private:
+            std::vector<uint32_t>& _path;
+        };
+
+        /**
+         * getSubkeys(), as one step of a read that may have come through
+         * other ri lists.
+         */
+        std::vector<std::unique_ptr<NKRecord>> getSubkeysInWalk(ListWalk& walk) const;
 
         /**
          * The subkeys of one sub-list of this list.
-         * @throws RegistryParseException if the sub-list is an ri list in
-         * activePath.
+         * @throws RegistryParseException if the sub-list is an ri list
+         * already being read or nested too deeply, or if walk has no room
+         * left for it.
          */
-        std::vector<std::unique_ptr<NKRecord>> getSubkeysOfList(const SubkeyListRecord& list, std::vector<uint32_t>& activePath) const;
+        std::vector<std::unique_ptr<NKRecord>> getSubkeysOfList(const SubkeyListRecord& list, ListWalk& walk) const;
     };
 };
 

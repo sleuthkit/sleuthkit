@@ -92,6 +92,14 @@ namespace Rejistry {
         bool hasReadableName() const;
 
         /**
+         * Is the key record at recordOffset in buf certain not to have the
+         * given name? Reads only its name (see Record::storedNameDiffers).
+         * @returns true only if getName() would succeed and give a name that
+         * a lookup doesn't match with this one.
+         */
+        static bool isNotNamed(const RegistryByteBuffer& buf, uint32_t recordOffset, const std::wstring& name);
+
+        /**
          * @returns true if the key has a parent key, false otherwise.
          */
         bool hasParentRecord() const;

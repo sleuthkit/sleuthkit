@@ -89,6 +89,9 @@ namespace Rejistry {
                 continue;
             }
             if (entryIsSubkey(index)) {
+                if (NKRecord::isNotNamed(*_buf, getRecordOffset(index), name)) {
+                    continue;
+                }
                 try {
                     NKRecord::NKRecordUniqPtr nk = getSubkeyAt(index);
                     if (nameMatches(*nk, name)) {
@@ -113,6 +116,11 @@ namespace Rejistry {
             throw RegistryParseException("Subkey list claims more entries than its cell holds.");
         }
         return nullptr;
+    }
+
+    uint32_t DirectSubkeyListRecord::getRecordOffset(uint16_t index) const {
+        uint32_t cellOffset = REGFHeader::FIRST_HBIN_OFFSET + getDWord(LIST_START_OFFSET + (index * _itemSize));
+        return cellOffset + 0x4;
     }
 
     NKRecord::NKRecordUniqPtr DirectSubkeyListRecord::getSubkeyAt(uint16_t index) const {
@@ -144,8 +152,7 @@ namespace Rejistry {
         if (!_buf->hasData(_offset + relativeOffset, 4)) {
             return false;
         }
-        uint32_t cellOffset = REGFHeader::FIRST_HBIN_OFFSET + getDWord(relativeOffset);
-        uint32_t recordOffset = cellOffset + 0x4;
+        uint32_t recordOffset = getRecordOffset(index);
         if (!_buf->hasSignature(recordOffset, "nk")) {
             return false;
         }

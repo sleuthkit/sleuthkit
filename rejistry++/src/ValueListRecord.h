@@ -85,6 +85,12 @@ namespace Rejistry {
 
         uint32_t _numValues = 0;
 
+        /**
+         * Where the value record that the entry at index names starts in the
+         * buffer.
+         */
+        uint32_t getRecordOffset(uint32_t index) const;
+
         VKRecord::VKRecordUniqPtr getValueAt(uint32_t index) const;
 
         /**

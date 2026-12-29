@@ -79,6 +79,12 @@ namespace Rejistry {
 
         uint32_t _itemSize = 0;
 
+        /**
+         * Where the record of the key that the entry at index names starts
+         * in the buffer.
+         */
+        uint32_t getRecordOffset(uint16_t index) const;
+
         std::unique_ptr<NKRecord> getSubkeyAt(uint16_t index) const;
 
         /**

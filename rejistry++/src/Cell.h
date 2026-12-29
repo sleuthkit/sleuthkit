@@ -76,6 +76,17 @@ namespace Rejistry {
         std::vector<uint8_t> getData() const;
 
         /**
+         * Gets the first bytes of the data of this cell, without copying the
+         * rest. The whole cell must lie in the buffer, as for getData(),
+         * however few bytes are asked for.
+         * @param maxLength The most bytes to return.
+         * @returns The start of the cell data; all of it if it is no longer
+         * than maxLength.
+         * @throws RegistryParseException
+         */
+        std::vector<uint8_t> getDataPrefix(uint32_t maxLength) const;
+
+        /**
          * Gets the first 2 bytes of the data of this cell and interprets
          * them as the ASCII magic header of a sub-structure.
          * @returns The 2 character string that identifies the substructure.

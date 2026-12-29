@@ -113,6 +113,15 @@ namespace Rejistry {
         return (!ascii && nameLength == 0) || _buf->hasData(_offset + NAME_OFFSET, nameLength);
     }
 
+    bool NKRecord::isNotNamed(const RegistryByteBuffer& buf, uint32_t recordOffset, const std::wstring& name) {
+        uint32_t nameLength = buf.getWord(recordOffset + NAME_LENGTH_OFFSET);
+        bool ascii = (buf.getWord(recordOffset + FLAGS_OFFSET) & 0x0020) == 0x0020;
+        if ((ascii ? nameLength : nameLength / 2) > MAX_NAME_LENGTH) {
+            return false;       // getName throws
+        }
+        return storedNameDiffers(buf, recordOffset + NAME_OFFSET, nameLength, ascii, name);
+    }
+
     bool NKRecord::hasParentRecord() const {
         if (isRootKey()) {
             return false;
