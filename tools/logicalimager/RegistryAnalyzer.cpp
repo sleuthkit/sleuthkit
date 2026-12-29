@@ -255,7 +255,7 @@ int RegistryAnalyzer::analyzeSAMUsers() const {
                     vRecord->setValName(wsVRecordValname);
                     if (0 == aRegParser.getValue(wsSAMRIDKeyName, wsVRecordValname, *vRecord)) {
                         uint32_t samAcctType = 0;
-                        if (parseSAMVRecord(vRecord->getBinary(), vRecord->getValLen(), wsUserName, wsFullName, wsComment, samAcctType)) {
+                        if (parseSAMVRecord(vRecord->getBinary(), vRecord->getBinaryLen(), wsUserName, wsFullName, wsComment, samAcctType)) {
                             bError = true;
                         }
                         else {
@@ -291,7 +291,7 @@ int RegistryAnalyzer::analyzeSAMUsers() const {
                     if (0 == aRegParser.getValue(wsSAMRIDKeyName, wsFRecordValname, *fRecord)) {
                         uint16_t acbFlags = 0;
                         // Parse F Record
-                        parseSAMFRecord(fRecord->getBinary(), fRecord->getValLen(), lastLoginDate, lastPWResetDate,
+                        parseSAMFRecord(fRecord->getBinary(), fRecord->getBinaryLen(), lastLoginDate, lastPWResetDate,
                             accountExpiryDate, lastFailedLoginDate, loginCount, acbFlags);
 
                         sLastLoginDate = FiletimeToStr(lastLoginDate);
@@ -490,7 +490,7 @@ int RegistryAnalyzer::parseSAMVRecord(const unsigned char *pVRec, size_t aVRecLe
 *
 * @returns 0 on success, -1 if error
 */
-int RegistryAnalyzer::parseSAMFRecord(const unsigned char *pFRec, long aFRecLen, FILETIME& lastLoginDate,
+int RegistryAnalyzer::parseSAMFRecord(const unsigned char *pFRec, size_t aFRecLen, FILETIME& lastLoginDate,
     FILETIME& lastPWResetDate, FILETIME& accountExpiryDate, FILETIME& lastFailedLoginDate,
     unsigned short& loginCount, unsigned short& acbFlags) const {
     int rc = 0;

@@ -59,14 +59,34 @@ namespace Rejistry {
 
         /**
          * Get the type of this value.
-         * @returns Enum type of value.
+         * @returns Enum type of value: the low 16 bits of the stored type
+         * only; see getRawValueType().
          */
         ValueData::VALUE_TYPES getValueType() const;
 
         /**
-         * Get the value data.
+         * @returns The full 32-bit type as stored; see
+         * VKRecord::getRawValueType().
+         */
+        uint32_t getRawValueType() const;
+
+        /**
+         * Get the value data: the bytes actually stored for the value, found
+         * by its stored size and inline flag, not by its type (see
+         * VKRecord::getValue()). Numbers are decoded from those bytes, so a
+         * REG_DWORD stored in a cell is read from the cell, and a short number
+         * is zero-extended (see ValueData::getAsNumber()). A value of an
+         * unknown type (e.g. a DEVPROP type) returns its stored bytes, or no
+         * data if they cannot be read.
+         *
+         * The size of the returned data can differ from getValueLength() in
+         * either direction; see getValueLength().
+         *
          * @returns Unique pointer to the value data.
-         * @throws RegistryParseException on error.
+         * @throws RegistryParseException on error, including running out of
+         * memory; no other exception. This includes a REG_DWORD or
+         * REG_DWORD_BIG_ENDIAN stored in a cell that cannot be read, and a
+         * data offset that wraps past 4 GB.
          */
         ValueData::ValueDataUniqPtr getValue() const;
 
@@ -74,11 +94,14 @@ namespace Rejistry {
          * Get the length of the value in bytes, as declared by the value's
          * record in the hive.
          *
-         * Do not use this to size reads of the value data. In a corrupt or
-         * crafted hive the declared length can be larger than the data that
-         * is actually stored, and getValue() returns only the bytes present.
-         * Use the size of the returned data (e.g. getAsRawData().size())
-         * instead. If the two differ, the value data is truncated.
+         * Do not use this to size reads of the value data. The data getValue()
+         * returns can be shorter: a corrupt or crafted hive can declare more
+         * than is stored (a cell or db record that holds less, or an inline
+         * value declared longer than its 4-byte field), and getValue()
+         * returns only the bytes present. It can also be longer: an inline
+         * REG_DWORD or REG_DWORD_BIG_ENDIAN always returns its whole 4-byte
+         * field, even when declared 0-3 bytes long. Use the size of the
+         * returned data (e.g. getAsRawData().size()) instead.
          *
          * @returns The declared length of the value in bytes.
          */

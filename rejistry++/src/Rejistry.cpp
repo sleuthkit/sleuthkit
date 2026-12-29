@@ -32,6 +32,7 @@
 #include <chrono>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <exception>
@@ -238,6 +239,44 @@ namespace Rejistry {
         }
     }
 
+    // Restores std::wcout's flags, fill and width when it goes out of scope.
+    // dumpHexString and std::dec/std::hex are sticky, so output added to
+    // the driver uses this to leave the formatting of later lines, such as
+    // the case of 'vkrecord data: 0x..', as it was.
+    class WcoutFormatGuard {
+    public:
+        WcoutFormatGuard()
+            : _flags(std::wcout.flags()), _fill(std::wcout.fill()), _width(std::wcout.width()) {}
+        ~WcoutFormatGuard() {
+            std::wcout.flags(_flags);
+            std::wcout.fill(_fill);
+            std::wcout.width(_width);
+        }
+        WcoutFormatGuard(const WcoutFormatGuard&) = delete;
+        WcoutFormatGuard& operator=(const WcoutFormatGuard&) = delete;
+    private:
+        std::ios_base::fmtflags _flags;
+        wchar_t _fill;
+        std::streamsize _width;
+    };
+
+    // "0x" and 8 uppercase hex digits, formatted on a local stream so the
+    // state of std::wcout does not change.
+    std::wstring hex32(uint32_t value) {
+        std::wostringstream oss;
+        oss << L"0x" << std::hex << std::uppercase << std::setw(8) << std::setfill(L'0') << value;
+        return oss.str();
+    }
+
+    // Hex dump of value data on the lines after a 'vkrecord data:' line,
+    // laid out like the dump for the binary types.
+    void printRawDataDump(const std::vector<uint8_t>& rawData, const std::wstring& prefix) {
+        WcoutFormatGuard guard;
+        std::wcout << prefix << "               ";
+        dumpHexString(rawData, 0, rawData.size(), prefix.size() + 15);
+        std::wcout << std::endl;
+    }
+
     // -----------------------------------------------------------------------
     // Summary statistics — accumulated during traversal, printed at end
     // -----------------------------------------------------------------------
@@ -307,6 +346,17 @@ namespace Rejistry {
             std::wcout << prefix << "vkrecord has name: " << getBooleanString(vkRecord->hasName()) << std::endl;
             std::wcout << prefix << "vkrecord has ascii name: " << getBooleanString(vkRecord->hasAsciiName()) << std::endl;
             std::wcout << prefix << "vkrecord value type: " << ValueData::getValueType(vkRecord->getValueType()) << std::endl;
+            {
+                // The type above is the low 16 bits only. Show the stored
+                // DWORD when its high word is set (DEVPROP_TYPE_* 0xFFFF00xx
+                // under Enum\...\Properties, or a crafted type), since the
+                // library decodes some of these differently (e.g. only a raw
+                // type of exactly 5 is byte-swapped as big-endian).
+                const uint32_t rawType = vkRecord->getRawValueType();
+                if ((rawType & 0xFFFF0000u) != 0) {
+                    std::wcout << prefix << "vkrecord raw value type: " << hex32(rawType) << std::endl;
+                }
+            }
             std::wcout << prefix << "vkrecord data length: " << std::dec << vkRecord->getDataLength() << std::endl;
             std::wcout << prefix << "vkrecord raw data length: " << std::dec << vkRecord->getRawDataLength() << std::endl;
             std::wcout << prefix << "vkrecord data offset: " << std::dec << vkRecord->getDataOffset() << std::endl;
@@ -338,20 +388,66 @@ namespace Rejistry {
             case ValueData::VALTYPE_QWORD:
             case ValueData::VALTYPE_BIG_ENDIAN:
             case ValueData::VALTYPE_FILETIME:
+            {
                 std::wcout << std::hex << "0x" << data->getAsNumber() << std::endl;
-                break;
+
+                // The number alone hides data that is not exactly the
+                // number's size: shorter data is zero-extended (a FILETIME
+                // gives 0), and bytes past the number's size are not part of
+                // it. Show the bytes in those cases.
+                const ValueData::VALUE_TYPES numType = data->getValueType();
+                const size_t numberSize = (numType == ValueData::VALTYPE_DWORD
+                    || numType == ValueData::VALTYPE_BIG_ENDIAN) ? 4 : 8;
+                std::vector<uint8_t> rawData = data->getAsRawData();
+                if (rawData.size() != numberSize) {
+                    {
+                        WcoutFormatGuard guard;
+                        std::wcout << prefix << "vkrecord raw data: " << std::dec << rawData.size()
+                            << " bytes" << std::endl;
+                    }
+                    if (!rawData.empty()) {
+                        printRawDataDump(rawData, prefix);
+                    }
+                }
+            }
+            break;
             case ValueData::VALTYPE_LINK:
-                // The collector reads REG_LINK with getAsString(), so print
-                // what it returns. If it throws, say so on this line and
-                // still dump the raw bytes below, as for the binary types.
+            {
+                // getAsString() decodes REG_LINK as UTF-16, like REG_SZ, and
+                // the collector reads it that way, so print what it returns,
+                // then the raw bytes, which show what the string cannot (an
+                // odd length, embedded NULs). getAsStringList() must return
+                // that one string; a line is printed only when it does not.
+                // If getAsString() throws, say so on this line and still dump
+                // the raw bytes below.
+                std::wstring linkString;
+                bool decoded = false;
                 try {
-                    std::wcout << markInvalidUTF16(data->getAsString()) << std::endl;
-                    break;
+                    linkString = data->getAsString();
+                    decoded = true;
                 }
                 catch (std::exception& ex) {
-                    std::wcout << "getAsString exception: " << ex.what();
+                    std::wcout << "getAsString exception: " << ex.what() << std::endl;
                 }
-                // fall through to the raw dump
+                if (decoded) {
+                    std::wcout << markInvalidUTF16(linkString) << std::endl;
+                }
+                printRawDataDump(data->getAsRawData(), prefix);
+                if (decoded) {
+                    try {
+                        std::vector<std::wstring> linkList = data->getAsStringList();
+                        if (linkList.size() != 1 || linkList[0] != linkString) {
+                            WcoutFormatGuard guard;
+                            std::wcout << prefix << "getAsStringList mismatch: " << std::dec
+                                << linkList.size() << std::endl;
+                        }
+                    }
+                    catch (std::exception& ex) {
+                        std::wcout << prefix << "getAsStringList exception: " << ex.what() << std::endl;
+                    }
+                }
+            }
+            break;
             default:
             {
                 std::wcout << std::endl << prefix << "               ";
@@ -443,6 +539,14 @@ namespace Rejistry {
                         << ValueData::getValueType(rvType) << std::endl;
                 }
 
+                // RegistryValue::getRawValueType() vs VKRecord::getRawValueType()
+                const uint32_t vkRawType = vk->getRawValueType();
+                const uint32_t rvRawType = rv.getRawValueType();
+                if (vkRawType != rvRawType) {
+                    std::wcout << prefix << "MISMATCH raw type regval \"" << vkName << "\": vk="
+                        << hex32(vkRawType) << " rv=" << hex32(rvRawType) << std::endl;
+                }
+
                 // RegistryValue::getValueLength() vs VKRecord::getDataLength()
                 uint32_t vkLen = vk->getDataLength();
                 uint32_t rvLen = rv.getValueLength();
@@ -456,6 +560,15 @@ namespace Rejistry {
                     auto rvData = rv.getValue();
                     auto vkData = vk->getValue();
 
+                    // ValueData::getRawValueType() vs VKRecord::getRawValueType()
+                    const uint32_t rvDataRawType = rvData->getRawValueType();
+                    const uint32_t vkDataRawType = vkData->getRawValueType();
+                    if (rvDataRawType != vkRawType || vkDataRawType != vkRawType) {
+                        std::wcout << prefix << "MISMATCH raw type regval \"" << vkName << "\" data: vk="
+                            << hex32(vkRawType) << " vk data=" << hex32(vkDataRawType)
+                            << " rv data=" << hex32(rvDataRawType) << std::endl;
+                    }
+
                     // Compare via getAsRawData() for a type-agnostic byte comparison
                     auto rvRaw = rvData->getAsRawData();
                     auto vkRaw = vkData->getAsRawData();
@@ -463,6 +576,17 @@ namespace Rejistry {
                         std::wcout << prefix << "MISMATCH regval \"" << vkName
                             << "\" data: vk size=" << vkRaw.size()
                             << " rv size=" << rvRaw.size() << std::endl;
+                    }
+
+                    // getValue() returns only the bytes present, so data can
+                    // be shorter than the declared length (an inline value
+                    // declared longer than 4 bytes, or a cell that holds less
+                    // than declared). Report it; longer data (an inline DWORD
+                    // declared 0-3 bytes) is not reported.
+                    if (vkRaw.size() < vkLen) {
+                        WcoutFormatGuard guard;
+                        std::wcout << prefix << "SHORT DATA regval \"" << vkName << "\": declared="
+                            << std::dec << vkLen << " returned=" << vkRaw.size() << std::endl;
                     }
                 }
                 catch (std::exception& ex) {
