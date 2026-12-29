@@ -43,6 +43,10 @@ namespace Rejistry {
      */
     class VKRecord : public Record {
     public:
+        /**
+         * "(Default)": how regedit and most tools show the default value,
+         * whose real name is empty. For display only.
+         */
         static const std::wstring DEFAULT_VALUE_NAME;
 
         typedef std::unique_ptr<VKRecord> VKRecordUniqPtr;
@@ -53,9 +57,9 @@ namespace Rejistry {
         virtual ~VKRecord() {}
     
         /**
-         * Does the record have a non-default name?
-         * @returns true if the record has an explicit name, or false if the
-         * record has the default name.
+         * Does the record have a name?
+         * @returns true if the record has a name, or false for the key's
+         * default value, whose name is empty.
          */
         bool hasName() const;
 
@@ -66,7 +70,8 @@ namespace Rejistry {
 
         /**
          * Get the name of the value stored by this VKRecord.
-         * @returns The name of the value.
+         * @returns The name of the value; "" for the key's default value (see
+         * DEFAULT_VALUE_NAME for how it is usually shown).
          */
         std::wstring getName() const;
 

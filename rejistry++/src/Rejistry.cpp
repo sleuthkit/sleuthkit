@@ -940,8 +940,8 @@ namespace Rejistry {
                         }
                         continue;
                     }
-                    // An unnamed value's getName() is "(Default)", which is
-                    // also how getValue() matches it, so it shares that key.
+                    // An unnamed value's getName() is "", which is also how
+                    // getValue() finds it, so it shares that key.
                     auto first = firstWithKey.emplace(lookupKey(names[idx]), idx);
                     bool collides = !first.second && offsets[first.first->second] != offsets[idx];
                     if (collides && idx >= MAX_NAMED_LOOKUPS) {

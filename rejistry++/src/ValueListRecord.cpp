@@ -97,8 +97,9 @@ namespace Rejistry {
             }
             try {
                 VKRecord::VKRecordUniqPtr valueRecord = getValueAt(index);
-                if ((!valueRecord->hasName() && name == VKRecord::DEFAULT_VALUE_NAME) ||
-                    namesMatch(name, valueRecord->getName())) {
+                // An empty name asks for the default value, the one with no name.
+                if (name.empty() ? !valueRecord->hasName()
+                                 : namesMatch(name, valueRecord->getName())) {
                     return valueRecord;
                 }
             }

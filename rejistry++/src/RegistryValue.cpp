@@ -41,6 +41,10 @@ namespace Rejistry {
         return _vk->getName();
     }
 
+    bool RegistryValue::hasName() const {
+        return _vk->hasName();
+    }
+
     ValueData::VALUE_TYPES RegistryValue::getValueType() const {
         return _vk->getValueType();
     }
