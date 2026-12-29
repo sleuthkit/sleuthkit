@@ -17,6 +17,14 @@ on:
       - develop-4.14
       - develop-4.1x
 
+# Least-privilege GITHUB_TOKEN: this workflow only builds/tests and caches
+# dependencies, it never writes back to the repo. actions:write is required
+# for actions/cache to save new cache entries (read-only restores still work
+# without it, but saves would silently fail).
+permissions:
+  contents: read
+  actions: write
+
 # Cancel any in-progress run for the same branch when a new one starts.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}

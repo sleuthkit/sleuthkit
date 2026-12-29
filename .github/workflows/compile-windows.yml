@@ -5,6 +5,11 @@ on:
     branches:
       - '**'
 
+# Least-privilege GITHUB_TOKEN: this workflow only builds, it never writes
+# back to the repo.
+permissions:
+  contents: read
+
 env:
   # Opt into Node.js 24 for all actions now, ahead of the June 2026 forced migration.
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
