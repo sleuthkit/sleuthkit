@@ -43,6 +43,7 @@ namespace Rejistry {
 
         const size_t HEADER_SEQ1_OFFSET = 0x4;
         const size_t HEADER_SEQ2_OFFSET = 0x8;
+        const size_t HEADER_TIME_OFFSET = 0xC;
         const size_t HEADER_FILE_TYPE_OFFSET = 0x1C;
         const size_t HEADER_DATA_SIZE_OFFSET = 0x28;
         const size_t HEADER_CHECKSUM_OFFSET = 0x1FC;
@@ -193,8 +194,11 @@ namespace Rejistry {
             return true;
         }
 
-        bool isUsableLog(const ByteBuffer::ByteArray& log) {
-            return log.size() >= LOG_ENTRIES_OFFSET && isHeaderIntact(&log[0]) && getUInt32(&log[HEADER_FILE_TYPE_OFFSET]) == FILE_TYPE_LOG_ENTRIES;
+        // A log's header has the same time as the header of its hive. Windows, too, ignores a log with another time.
+        bool isUsableLog(const ByteBuffer::ByteArray& log, const ByteBuffer::ByteArray& hive) {
+            return log.size() >= LOG_ENTRIES_OFFSET && isHeaderIntact(&log[0]) &&
+                getUInt32(&log[HEADER_FILE_TYPE_OFFSET]) == FILE_TYPE_LOG_ENTRIES &&
+                getUInt64(&log[HEADER_TIME_OFFSET]) == getUInt64(&hive[HEADER_TIME_OFFSET]);
         }
 
         /**
@@ -234,14 +238,14 @@ namespace Rejistry {
         // A hive only grows by data that is in its logs. An entry can count data that the other log added.
         uint64_t maxDataSize = hive.size() - HIVE_DATA_OFFSET;
         for (const auto& log : logs) {
-            if (isUsableLog(log)) {
+            if (isUsableLog(log, hive)) {
                 maxDataSize += log.size();
             }
         }
 
         std::vector<Log> readLogs;
         for (const auto& log : logs) {
-            if (isUsableLog(log)) {
+            if (isUsableLog(log, hive)) {
                 readLogs.push_back(readLog(log, maxDataSize));
             }
         }

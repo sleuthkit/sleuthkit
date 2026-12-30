@@ -42,8 +42,10 @@ namespace Rejistry {
      * the hive file later. TransactionLogs applies the logged changes to a hive in memory, as Windows does when it loads
      * a hive file that is not up to date.
      *
-     * It reads the log format of Windows 8.1 and later. Logs in the older format are ignored, and a hive with a wrong
-     * header checksum, which Windows repairs from its logs, is left as it is.
+     * It reads the log format of Windows 8.1 and later. Logs in the older format are ignored, and so are logs whose
+     * header has another time than the hive's, because they belong to another hive. Many newer hives have no time in the
+     * header, so another hive's logs are not recognized if both have none. A hive with a wrong header checksum, which
+     * Windows repairs from its logs, is left as it is.
      */
     class TransactionLogs {
     public:

@@ -48,6 +48,8 @@
 #include "RegistryHiveBuffer.h"
 #include "RegistryKey.h"
 #include "Record.h"
+#include "RejistryException.h"
+#include "TransactionLogs.h"
 
 namespace Rejistry {
 
@@ -1178,6 +1180,44 @@ namespace Rejistry {
             std::wcout << "processRegistryFile exception: " << ex.what() << std::endl;
         }
     }
+
+    ByteBuffer::ByteArray readFile(const std::wstring& path) {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        ByteBuffer::ByteArray bytes(file ? static_cast<size_t>(file.tellg()) : 0);
+        file.seekg(0);
+        if (!bytes.empty()) {
+            file.read(reinterpret_cast<char*>(&bytes[0]), bytes.size());
+        }
+        if (!file) {
+            throw RegistryParseException("Failed to read a file.");
+        }
+        return bytes;
+    }
+
+    // Process the hive as it is with the changes in its transaction logs.
+    void processRegistryFileWithLogs(wchar_t * regFilePath, const std::vector<std::wstring>& logPaths) {
+        try {
+            std::wcout << L"=== RegistryHiveFile with transaction logs ===" << std::endl;
+            ByteBuffer::ByteArray hive = readFile(regFilePath);
+            std::vector<ByteBuffer::ByteArray> logs;
+            for (const auto& logPath : logPaths) {
+                logs.push_back(readFile(logPath));
+            }
+
+            const TransactionLogs::Result result = TransactionLogs::apply(hive, logs);
+            std::wcout << "log entries applied: " << result.entriesApplied;
+            if (result.entriesApplied > 0) {
+                std::wcout << ", sequence numbers " << result.firstSequence << " to " << result.lastSequence;
+            }
+            std::wcout << std::endl;
+
+            RegistryHiveBuffer registryBuffer(hive.data(), static_cast<uint32_t>(hive.size()));
+            processRegistryHive(registryBuffer);
+        }
+        catch (std::exception& ex) {
+            std::wcout << "processRegistryFileWithLogs exception: " << ex.what() << std::endl;
+        }
+    }
 }
 
 // -----------------------------------------------------------------------
@@ -1339,9 +1379,14 @@ static void flushOutputGuarded() {
     }
 }
 
-static int sehRunProcessRegistryFile(wchar_t* regFilePath) {
+static int sehRunProcessRegistryFile(wchar_t* regFilePath, const std::vector<std::wstring>& logPaths) {
     __try {
-        Rejistry::processRegistryFile(regFilePath);
+        if (logPaths.empty()) {
+            Rejistry::processRegistryFile(regFilePath);
+        }
+        else {
+            Rejistry::processRegistryFileWithLogs(regFilePath, logPaths);
+        }
         return 0;
     }
     __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1362,21 +1407,29 @@ static int sehRunProcessRegistryFile(wchar_t* regFilePath) {
     }
 }
 
+static const wchar_t* USAGE = L" <path to registry file> [output file [--flush-each-line] [--log <path to transaction log>]...]";
+
 int wmain(int argc, wchar_t *argv[], wchar_t *envp[])
 {
     if (argc < 2) {
-        std::wcout << L"Usage: " << argv[0] << L" <path to registry file> [output file [--flush-each-line]]" << std::endl;
+        std::wcout << L"Usage: " << argv[0] << USAGE << std::endl;
         exit(1);
     }
 
+    std::vector<std::wstring> logPaths;
     if (argc >= 3) {
         bool flushEachLine = false;
-        if (argc >= 4) {
-            if (wcscmp(argv[3], L"--flush-each-line") != 0 || argc > 4) {
-                std::wcerr << L"Usage: " << argv[0] << L" <path to registry file> [output file [--flush-each-line]]" << std::endl;
+        for (int i = 3; i < argc; ++i) {
+            if (wcscmp(argv[i], L"--flush-each-line") == 0) {
+                flushEachLine = true;
+            }
+            else if (wcscmp(argv[i], L"--log") == 0 && i + 1 < argc) {
+                logPaths.push_back(argv[++i]);
+            }
+            else {
+                std::wcerr << L"Usage: " << argv[0] << USAGE << std::endl;
                 exit(1);
             }
-            flushEachLine = true;
         }
 
         // Write the output file through Utf8CrlfFileBuf: UTF-8 with CRLF line
@@ -1405,7 +1458,7 @@ int wmain(int argc, wchar_t *argv[], wchar_t *envp[])
 
     auto start = std::chrono::high_resolution_clock::now();
 
-    int result = sehRunProcessRegistryFile(argv[1]);
+    int result = sehRunProcessRegistryFile(argv[1], logPaths);
 
     auto end = std::chrono::high_resolution_clock::now();
     auto totalSeconds = std::chrono::duration_cast<std::chrono::seconds>(end - start).count();
