@@ -200,12 +200,10 @@ namespace Rejistry {
         /**
          * Read a usable log's entries, up to the first one that is damaged or out of sequence. What follows it is left
          * over from an earlier use of the log.
+         * @param maxDataSize The largest size that an entry may give the hive's data.
          */
-        Log readLog(const ByteBuffer::ByteArray& log, const size_t hiveSize) {
+        Log readLog(const ByteBuffer::ByteArray& log, const uint64_t maxDataSize) {
             Log result = {};
-
-            // A hive only grows by data that is in the log.
-            const uint64_t maxDataSize = static_cast<uint64_t>(hiveSize) + log.size() - HIVE_DATA_OFFSET;
             result.firstSequence = getUInt32(&log[HEADER_SEQ1_OFFSET]);
 
             size_t offset = LOG_ENTRIES_OFFSET;
@@ -233,10 +231,18 @@ namespace Rejistry {
             return result;
         }
 
+        // A hive only grows by data that is in its logs. An entry can count data that the other log added.
+        uint64_t maxDataSize = hive.size() - HIVE_DATA_OFFSET;
+        for (const auto& log : logs) {
+            if (isUsableLog(log)) {
+                maxDataSize += log.size();
+            }
+        }
+
         std::vector<Log> readLogs;
         for (const auto& log : logs) {
             if (isUsableLog(log)) {
-                readLogs.push_back(readLog(log, hive.size()));
+                readLogs.push_back(readLog(log, maxDataSize));
             }
         }
         // Windows switches between the two logs, so either can have the older entries.
@@ -244,19 +250,18 @@ namespace Rejistry {
             return isBefore(a.firstSequence, b.firstSequence);
         });
 
-        // Skip the entries that the hive already has. If the older log doesn't lead up to the newer one, its last entries
-        // are missing. That happens when the files are read while Windows uses the hive. Windows would apply only the newer
-        // log, which can leave keys that point to data from the missing entries, so nothing is applied.
+        // Skip the entries that the hive already has. The first log can start later than the hive file's number, because
+        // Windows writes the hive file many times before it updates that number. The newer log starts where the older one
+        // ends, or at the hive file's number if the older log is from before it. If it starts later, entries are missing.
+        // That happens when the files are read while Windows uses the hive. Windows would apply only the newer log, which
+        // can leave keys that point to data from the missing entries, so nothing is applied.
         std::vector<const Entry *> entries;
-        const uint32_t firstNeeded = getUInt32(&hive[HEADER_SEQ2_OFFSET]);
-        uint32_t nextSequence = firstNeeded;
-        bool isOlderLogNeeded = false;
-        for (const auto& log : readLogs) {
-            if (isOlderLogNeeded && isBefore(nextSequence, log.firstSequence)) {
+        uint32_t nextSequence = getUInt32(&hive[HEADER_SEQ2_OFFSET]);
+        for (size_t i = 0; i < readLogs.size(); ++i) {
+            if (i > 0 && isBefore(nextSequence, readLogs[i].firstSequence)) {
                 return result;
             }
-            isOlderLogNeeded = !isBefore(log.firstSequence, firstNeeded);
-            for (const auto& entry : log.entries) {
+            for (const auto& entry : readLogs[i].entries) {
                 if (!isBefore(entry.sequence, nextSequence)) {
                     entries.push_back(&entry);
                     nextSequence = entry.sequence + 1;
