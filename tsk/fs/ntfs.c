@@ -5432,10 +5432,10 @@ ntfs_open(TSK_IMG_INFO * img_info, TSK_OFF_T offset,
         tsk_error_reset();
         tsk_error_set_errno(TSK_ERR_FS_MAGIC);
         tsk_error_set_errstr
-            ("Not a NTFS file system (invalid idx record size %d)",
+            ("Not a NTFS file system (invalid idx record size %" PRIu32 ")",
             ntfs->idx_rsize_b);
         if (tsk_verbose)
-            fprintf(stderr, "ntfs_open: invalid idx record size %d\n",
+            fprintf(stderr, "ntfs_open: invalid idx record size %" PRIu32 "\n",
                 ntfs->idx_rsize_b);
         goto on_error;
     }
@@ -5575,7 +5575,7 @@ ntfs_open(TSK_IMG_INFO * img_info, TSK_OFF_T offset,
             tsk_getu16(fs->endian, ntfs->fs->ssize),
             ntfs->fs->csize, tsk_getu64(fs->endian, ntfs->fs->serial));
         tsk_fprintf(stderr,
-            "mft_rsize: %d idx_rsize: %d vol: %d mft: %"
+            "mft_rsize: %" PRIu32 " idx_rsize: %" PRIu32 " vol: %d mft: %"
             PRIu64 " mft_mir: %" PRIu64 "\n",
             ntfs->mft_rsize_b, ntfs->idx_rsize_b,
             (int) fs->block_count, tsk_getu64(fs->endian,
