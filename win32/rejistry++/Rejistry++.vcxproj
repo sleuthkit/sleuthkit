@@ -323,6 +323,7 @@
     <ClInclude Include="..\..\rejistry++\src\RejistryException.h" />
     <ClInclude Include="..\..\rejistry++\src\RIRecord.h" />
     <ClInclude Include="..\..\rejistry++\src\SubkeyListRecord.h" />
+    <ClInclude Include="..\..\rejistry++\src\TransactionLogs.h" />
     <ClInclude Include="..\..\rejistry++\src\ValueData.h" />
     <ClInclude Include="..\..\rejistry++\src\ValueListRecord.h" />
     <ClInclude Include="..\..\rejistry++\src\VKRecord.h" />
@@ -350,6 +351,7 @@
     <ClCompile Include="..\..\rejistry++\src\RejistryException.cpp" />
     <ClCompile Include="..\..\rejistry++\src\RIRecord.cpp" />
     <ClCompile Include="..\..\rejistry++\src\SubkeyListRecord.cpp" />
+    <ClCompile Include="..\..\rejistry++\src\TransactionLogs.cpp" />
     <ClCompile Include="..\..\rejistry++\src\ValueData.cpp" />
     <ClCompile Include="..\..\rejistry++\src\ValueListRecord.cpp" />
     <ClCompile Include="..\..\rejistry++\src\VKRecord.cpp" />
