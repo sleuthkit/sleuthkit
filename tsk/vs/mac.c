@@ -228,24 +228,27 @@ tsk_vs_mac_open(TSK_IMG_INFO * img_info, TSK_DADDR_T offset)
     /* Load the partitions into the sorted list */
     if (mac_load_table(vs)) {
 
-        // try some other sector sizes
-        uint8_t returnNull = 1;
-        if (vs->block_size == 512) {
+        /* Try the usual hard disk block sizes, then the optical block size. */
+        const unsigned int block_sizes[] = { 512, 4096, 2048 };
+        const size_t num_sizes = sizeof(block_sizes) / sizeof(block_sizes[0]);
+        size_t i;
+        for (i = 0; i < num_sizes; i++) {
+            if (block_sizes[i] == img_info->sector_size)
+                continue;
+
+            /* A failed probe may already have added a partition. */
+            tsk_vs_part_free(vs);
+            vs->part_count = 0;
+            tsk_error_reset();
+            vs->block_size = block_sizes[i];
             if (tsk_verbose)
-                tsk_fprintf(stderr,
-                    "mac_open: Trying 4096-byte sector size instead of 512-byte\n");
-            vs->block_size = 4096;
-            returnNull = mac_load_table(vs);
-        }
-        else if (vs->block_size == 4096) {
-            if (tsk_verbose)
-                tsk_fprintf(stderr,
-                    "mac_open: Trying 512-byte sector size instead of 4096-byte\n");
-            vs->block_size = 512;
-            returnNull = mac_load_table(vs);
+                tsk_fprintf(stderr, "mac_open: Trying %u-byte sector size\n",
+                    vs->block_size);
+            if (mac_load_table(vs) == 0)
+                break;
         }
 
-        if (returnNull) {
+        if (i == num_sizes) {
             mac_close(vs);
             return NULL;
         }
