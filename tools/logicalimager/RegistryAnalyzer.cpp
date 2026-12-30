@@ -276,10 +276,12 @@ int RegistryAnalyzer::analyzeSAMUsers() const {
                     FILETIME lastFailedLoginDate = { 0,0 };
 
                     std::string sDateCreated = "Unknown";
-                    std::string sLastLoginDate;
-                    std::string slastFailedLoginDate;
-                    std::string slastPWResetDate;
+                    std::string sLastLoginDate = "Unknown";
+                    std::string slastFailedLoginDate = "Unknown";
+                    std::string slastPWResetDate = "Unknown";
 
+                    // The login count and the disabled flag are known only if the F record was parsed.
+                    bool fRecordParsed = false;
                     uint16_t loginCount = 0;
                     bool accountDisabled = false;
 
@@ -291,8 +293,8 @@ int RegistryAnalyzer::analyzeSAMUsers() const {
                     if (0 == aRegParser.getValue(wsSAMRIDKeyName, wsFRecordValname, *fRecord)) {
                         uint16_t acbFlags = 0;
                         // Parse F Record
-                        parseSAMFRecord(fRecord->getBinary(), fRecord->getBinaryLen(), lastLoginDate, lastPWResetDate,
-                            accountExpiryDate, lastFailedLoginDate, loginCount, acbFlags);
+                        fRecordParsed = (0 == parseSAMFRecord(fRecord->getBinary(), fRecord->getBinaryLen(), lastLoginDate, lastPWResetDate,
+                            accountExpiryDate, lastFailedLoginDate, loginCount, acbFlags));
 
                         sLastLoginDate = FiletimeToStr(lastLoginDate);
                         slastFailedLoginDate = FiletimeToStr(lastFailedLoginDate);
@@ -329,7 +331,11 @@ int RegistryAnalyzer::analyzeSAMUsers() const {
                         userAccount.setAccountLocation(USER_ACCOUNT_LOCATION::LOCAL_ACCOUNT);
                         userAccount.setDisabled(accountDisabled); // from flags;
 
-                        fprintf(m_outputFile, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%d\t%s\n",
+                        const std::string sLoginCount = fRecordParsed ? std::to_string(userAccount.getLoginCount()) : "Unknown";
+                        const std::string sIsDisabled = fRecordParsed ? std::to_string(userAccount.isDisabled()) : "Unknown";
+                        const std::string sAccountStatus = fRecordParsed ? userAccount.getAccountStatus() : "Unknown";
+
+                        fprintf(m_outputFile, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
                             userAccount.getUserName().c_str(),
                             TskHelper::toNarrow(wsFullName).c_str(),
                             userAccount.getUserDomain().c_str(),
@@ -340,10 +346,10 @@ int RegistryAnalyzer::analyzeSAMUsers() const {
                             userAccount.getLastLoginDate().c_str(),
                             slastFailedLoginDate.c_str(),
                             slastPWResetDate.c_str(),
-                            userAccount.getLoginCount(),
+                            sLoginCount.c_str(),
                             userAccount.getAccountLocationStr().c_str(),
-                            userAccount.isDisabled(),
-                            userAccount.getAccountStatus().c_str()
+                            sIsDisabled.c_str(),
+                            sAccountStatus.c_str()
                         );
                     }
                 }
@@ -402,6 +408,31 @@ std::wstring utf16LEToWString(const unsigned char *buf, size_t len) {
     return ws;
 }
 
+/**
+* Reads one string of a SAM V record. The record header holds its offset, counted from 0xCC, and its length in bytes.
+*
+* @param pVRec Byte stream for the V Record
+* @param aVRecLen Length of the V Record
+* @param aHdrOff Where the header holds the string's offset; the length is in the 4 bytes after it
+* @param aRequired True if an empty string must also have a valid offset
+* @param aOut Returned string. Not changed if the string is empty and not required, or on error
+*
+* @returns false if the string is not inside the record
+*/
+static bool readSAMVString(const unsigned char *pVRec, size_t aVRecLen, size_t aHdrOff, bool aRequired, std::wstring &aOut) {
+    const uint64_t off = static_cast<uint64_t>(makeDWORD(&pVRec[aHdrOff])) + 0xCC;
+    const uint64_t len = makeDWORD(&pVRec[aHdrOff + 4]);
+
+    if (!aRequired && len == 0) {
+        return true;
+    }
+    if (off >= aVRecLen || len > aVRecLen - off) {
+        return false;
+    }
+    aOut = utf16LEToWString(&pVRec[static_cast<size_t>(off)], static_cast<size_t>(len));
+    return true;
+}
+
 /***
 * parseSAMVRecord - parses the given byte stream as SAM V Record.
 *                   Extacts and returns account attributes:
@@ -422,8 +453,6 @@ int RegistryAnalyzer::parseSAMVRecord(const unsigned char *pVRec, size_t aVRecLe
     std::wstring &userFullName, std::wstring &comment, uint32_t &acctType) const {
 
     int rc = 0;
-    size_t off;
-    int len;
 
     userName = L"";
     userFullName = L"";
@@ -438,35 +467,21 @@ int RegistryAnalyzer::parseSAMVRecord(const unsigned char *pVRec, size_t aVRecLe
     acctType = makeDWORD(&pVRec[4]);
 
     // get user name
-    off = makeDWORD(&pVRec[12]) + 0xCC;
-    len = makeDWORD(&pVRec[16]);
-
-    if ((off >= aVRecLen) || (off + len > aVRecLen)) {
+    if (!readSAMVString(pVRec, aVRecLen, 12, true, userName)) {
         ReportUtil::consoleOutput(stderr, "ERROR: SAMV record too short\n");
         return -1;
     }
-    userName = utf16LEToWString(&pVRec[off], len);
 
     // get full name
-    off = makeDWORD(&pVRec[24]) + 0xCC;
-    len = makeDWORD(&pVRec[28]);
-    if (len > 0) {
-        if (off + len > aVRecLen) {
-            ReportUtil::consoleOutput(stderr, "ERROR: SAMV record too short\n");
-            return -1;
-        }
-        userFullName = utf16LEToWString(&pVRec[off], len);
+    if (!readSAMVString(pVRec, aVRecLen, 24, false, userFullName)) {
+        ReportUtil::consoleOutput(stderr, "ERROR: SAMV record too short\n");
+        return -1;
     }
 
     // get comment
-    off = makeDWORD(&pVRec[36]) + 0xCC;
-    len = makeDWORD(&pVRec[40]);
-    if (len > 0) {
-        if (off + len > aVRecLen) {
-            ReportUtil::consoleOutput(stderr, "ERROR: SAMV record too short\n");
-            return -1;
-        }
-        comment = utf16LEToWString(&pVRec[off], len);
+    if (!readSAMVString(pVRec, aVRecLen, 36, false, comment)) {
+        ReportUtil::consoleOutput(stderr, "ERROR: SAMV record too short\n");
+        return -1;
     }
     return rc;
 }
