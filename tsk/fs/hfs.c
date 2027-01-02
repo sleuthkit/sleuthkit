@@ -4660,7 +4660,10 @@ hfs_parse_resource_fork(TSK_FS_FILE * fs_file)
     }
 
     typeList = (hfs_resource_type_list *) (map + typeListOffset);
-    numTypes = tsk_getu16(fs_info->endian, typeList->typeCount) + 1;
+    numTypes = tsk_getu16(fs_info->endian, typeList->typeCount);
+
+    // The count is stored minus one, so 0xffff means an empty type list.
+    numTypes = (numTypes == 0xffff) ? 0 : numTypes + 1;
 
     if ((uint32_t) typeListOffset + 2 +
         (uint32_t) numTypes * sizeof(hfs_resource_type_list_item) > mapLength) {
@@ -4678,7 +4681,17 @@ hfs_parse_resource_fork(TSK_FS_FILE * fs_file)
         uint32_t rOffset;
 
         tlItem = &(typeList->type[mindx]);
-        numRes = tsk_getu16(fs_info->endian, tlItem->count) + 1;
+        numRes = tsk_getu16(fs_info->endian, tlItem->count);
+
+        // Unlike the type list, an empty reference list is not valid.
+        if (numRes == 0xffff) {
+            error_detected(TSK_ERR_FS_CORRUPT,
+                "hfs_parse_resource_fork: reference list is empty");
+            free_res_descriptor(result);
+            free(map);
+            return NULL;
+        }
+        numRes += 1;
         refOff = tsk_getu16(fs_info->endian, tlItem->offset);
 
         if ((uint32_t) typeListOffset + refOff +
